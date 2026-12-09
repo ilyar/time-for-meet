@@ -1,0 +1,13 @@
+name: QA
+description: Install Bun and dependencies, then run `bun run qa` (lint, test and build into dist)
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      with:
+        # The version comes from the packageManager field
+        bun-version-file: package.json
+    - run: bun install --frozen-lockfile
+      shell: bash
+    - run: bun run qa
+      shell: bash

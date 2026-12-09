@@ -1,0 +1,6 @@
+tally$_ yes:uint8 maybe:uint8 = Tally;
+mark_maybe$0 = Mark;
+mark_yes$1 = Mark;
+invite#01 id:uint64 title:^SnakeString has_agenda:(## 1) agenda:has_agenda?^SnakeString dmin:uint8 dmax:uint8 slots:(HashmapE 48 Tally) best:(HashmapE 48 Tally) = Link;
+reply#02 id:uint64 ts:uint32 nick:^SnakeString free:(HashmapE 48 Mark) = Link;
+final#03 id:uint64 title:^SnakeString start:uint32 dur:uint16 = Link;

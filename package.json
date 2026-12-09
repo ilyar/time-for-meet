@@ -1,0 +1,32 @@
+{
+  "name": "time-for-meet",
+  "version": "1.0.0-alpha.0",
+  "description": "Find a time that works for everyone",
+  "author": "Ilyar",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "gen:type": "bun script/type-by-schema.mjs src/schema/meet.tlb",
+    "lint": "eslint . --max-warnings 0 && prettier --check .",
+    "fix": "bun run optimize:svg && eslint . --max-warnings 0 --fix && prettier --write .",
+    "preview": "vite preview",
+    "optimize:svg": "git ls-files -co --exclude-standard --deduplicate -z -- '*.svg' | xargs -0 svgo --pretty --indent 2 --eol lf --final-newline",
+    "qa": "bun run --sequential lint test build",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "dev": "vite"
+  },
+  "devDependencies": {
+    "@ton-community/tlb-runtime": "https://github.com/ilyar/tlb-runtime/releases/download/preview-1.2.0-6705147/ton-community-tlb-runtime-1.2.0.tgz",
+    "@ton/core": "^0.63.1",
+    "@ton/toolchain": "github:the-ton-tech/toolchain#v1",
+    "@types/node": "^26.6.11",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "svgo": "^4.1.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vite": "^8.4.2",
+    "vite-plugin-node-polyfills": "^0.28.0",
+    "vitest": "^5.1.2"
+  }
+}
