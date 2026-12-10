@@ -24,7 +24,8 @@ COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certifica
 COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /zoneinfo.zip
 ENV ZONEINFO=/zoneinfo.zip TFM_DB=builtin:///data/tfm TFM_ADDR=:8080
 COPY --from=build /tfm /tfm
-RUN_PLACEHOLDER 10001:10001
+COPY --from=build --chown=10001:10001 /data /data
+USER 10001:10001
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s CMD ["/tfm", "healthcheck"]
 ENTRYPOINT ["/tfm"]
