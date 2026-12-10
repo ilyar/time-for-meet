@@ -1,16 +1,16 @@
 // Command agent is EverUniverAgent: the Telegram UI and post-agreement actions on top of tfm.
-// This is the process skeleton (config, token check, health); the chat scenario is not implemented yet.
 package main
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/ilyar/time-for-meet/internal/agent"
 )
 
 func main() {
@@ -31,45 +31,52 @@ func main() {
 		slog.Error("AGENT_BOT_TOKEN and TFM_SECRET are required")
 		os.Exit(1)
 	}
-	me, err := getMe(token)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	tg := agent.NewTelegram(token)
+	me, err := tg.GetMe(ctx)
 	if err != nil {
 		slog.Error("Telegram token check failed", "err", err)
 		os.Exit(1)
 	}
-	slog.Info("agent started (skeleton: chat scenario not implemented yet)", "bot", me, "tfm", tfmURL)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(`{"status":"ok"}`)) })
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
-	go func() {
-		<-ctx.Done()
-		sh, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(sh)
-	}()
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-		slog.Error("serve", "err", err)
+	st, err := agent.LoadState(env("AGENT_STATE", "/data/agent.json"))
+	if err != nil {
+		slog.Error("load state", "err", err)
 		os.Exit(1)
 	}
-}
+	bot := agent.NewBot(tg, agent.NewTFM(tfmURL, secret), st)
+	slog.Info("agent started", "bot", "@"+me.Username, "tfm", tfmURL)
 
-func getMe(token string) (string, error) {
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get("https://api.telegram.org/bot" + token + "/getMe")
-	if err != nil {
-		return "", err
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"ok"}`)) })
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+			slog.Error("health server", "err", err)
+		}
+	}()
+	go bot.RunScheduler(ctx, 30*time.Second)
+
+	offset := 0
+	for ctx.Err() == nil {
+		us, err := tg.GetUpdates(ctx, offset, 30)
+		if err != nil {
+			if ctx.Err() != nil {
+				break
+			}
+			slog.Warn("getUpdates", "err", err)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		for _, u := range us {
+			offset = u.UpdateID + 1
+			go bot.Handle(ctx, u)
+		}
 	}
-	defer resp.Body.Close()
-	var r struct {
-		OK     bool `json:"ok"`
-		Result struct {
-			Username string `json:"username"`
-		} `json:"result"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || !r.OK {
-		return "", http.ErrNoCookie
-	}
-	return "@" + r.Result.Username, nil
+	sh, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(sh)
 }
 
 func env(k, def string) string {

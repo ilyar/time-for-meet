@@ -1,0 +1,475 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ilyar/time-for-meet/internal/tfm"
+)
+
+type picker struct {
+	ephID int64
+	poll  PickerPoll
+	title string
+	tz    string
+	pollT string // poll zone
+	dur   int
+	day   int
+	marks Marks
+}
+
+func pkey(poll string, user int64) string { return poll + "|" + strconv.FormatInt(user, 10) }
+
+func fmtRange(start, dur int64, loc *time.Location) string {
+	s, e := local(start, loc), local(start+dur, loc)
+	if s.YearDay() == e.YearDay() {
+		return fmt.Sprintf("%s %s–%s", dayLabel(s), s.Format("15:04"), e.Format("15:04"))
+	}
+	return fmt.Sprintf("%s %s – %s %s", dayLabel(s), s.Format("15:04"), dayLabel(e), e.Format("15:04"))
+}
+
+func (b *Bot) cardText(p *tfm.Poll, responded int) string {
+	loc, err := time.LoadLocation(p.TZ)
+	if err != nil {
+		loc = time.UTC
+	}
+	if p.State == tfm.StateFinalized && p.Final != nil {
+		return fmt.Sprintf("✅ %s\n\nВстреча назначена: %s (%s)", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ)
+	}
+	if p.State == tfm.StateCancelled {
+		return fmt.Sprintf("🚫 %s\n\nВстреча отменена.", p.Title)
+	}
+	s := fmt.Sprintf("📅 %s\n\nДлительность: %s\nПояс организатора: %s\nОтветили: %d", p.Title, durLabel(p.Dmin*15), p.TZ, responded)
+	if p.Deadline > 0 {
+		dl := time.Unix(p.Deadline, 0).In(loc)
+		if b.Now().Unix() >= p.Deadline {
+			s += "\n⏰ Приём ответов закрыт"
+		} else {
+			s += "\nОтветить до: " + dayLabel(dl) + " " + dl.Format("15:04")
+		}
+	}
+	return s + "\n\nНажмите «Выбрать время», вашу отметку увидит только организатор."
+}
+
+// touchCard schedules one refresh of the group card, at most once per CardDelay per poll.
+type cardEdit struct {
+	last  time.Time
+	timer *time.Timer
+}
+
+func (b *Bot) touchCard(poll string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e := b.edits[poll]
+	if e == nil {
+		e = &cardEdit{}
+		b.edits[poll] = e
+	}
+	if e.timer != nil {
+		return
+	}
+	wait := b.CardDelay - b.Now().Sub(e.last)
+	if wait < 0 {
+		wait = 0
+	}
+	e.timer = time.AfterFunc(wait, func() {
+		b.mu.Lock()
+		e.timer = nil
+		e.last = b.Now()
+		b.mu.Unlock()
+		b.refreshCard(context.Background(), poll)
+	})
+}
+
+func (b *Bot) refreshCard(ctx context.Context, poll string) {
+	card := b.State.Card(poll)
+	if card == nil {
+		return
+	}
+	v, err := b.TFM.GetPoll(ctx, card.OrganizerID, poll)
+	if err != nil {
+		slog.Warn("refresh card: get poll", "err", err)
+		return
+	}
+	var kb Keyboard
+	if v.State == tfm.StateOpen {
+		kb = cardKeyboard(poll)
+	}
+	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, b.cardText(v.Poll, v.RespondedN), kb); err != nil && !isNotModified(err) {
+		slog.Warn("refresh card: edit", "err", err)
+	}
+}
+
+func (b *Bot) loadPicker(ctx context.Context, q *CallbackQuery, c Callback) (*picker, bool) {
+	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
+	if err != nil {
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		return nil, false
+	}
+	if v.State != tfm.StateOpen {
+		_ = b.TG.Answer(ctx, q.ID, "Приём ответов закрыт", true)
+		return nil, false
+	}
+	if v.Deadline > 0 && b.Now().Unix() >= v.Deadline {
+		_ = b.TG.Answer(ctx, q.ID, "Время для ответов вышло", true)
+		return nil, false
+	}
+	p := &picker{poll: PickerPoll{ID: v.ID, Slots: v.Slots, SlotStep: v.SlotStep}, title: v.Title, pollT: v.TZ, dur: v.Dmin * 15, marks: Marks{}}
+	p.tz = b.State.TZ(q.From.ID)
+	if p.tz == "" {
+		p.tz = v.TZ
+	}
+	if v.MyResponse != nil {
+		for _, m := range v.MyResponse.Marks {
+			if m.Mark != nil {
+				p.marks[m.Start] = *m.Mark
+			}
+		}
+	}
+	return p, true
+}
+
+func (p *picker) loc() *time.Location {
+	l, err := time.LoadLocation(p.tz)
+	if err != nil {
+		return time.UTC
+	}
+	return l
+}
+
+func (p *picker) text() string {
+	return fmt.Sprintf("📅 %s\nДлительность: %s. Пояс: %s\n\nНажимайте на время: ✅ подходит, ❓ если придётся, ✕ не подходит. Нужно хотя бы одно время или «Не смогу».",
+		p.title, durLabel(p.dur), p.tz)
+}
+
+func (b *Bot) openPicker(ctx context.Context, q *CallbackQuery, c Callback) {
+	defer b.lock(pkey(c.Poll, q.From.ID))()
+	p, ok := b.loadPicker(ctx, q, c)
+	if !ok {
+		return
+	}
+	s, err := b.TG.Send(ctx, SendParams{ChatID: q.Message.Chat.ID, ThreadID: q.Message.ThreadID, Text: p.text(),
+		Keyboard: Picker(p.poll, p.marks, p.loc(), 0), Ephemeral: &Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
+	if err != nil {
+		slog.Error("open picker", "err", err)
+		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть выбор времени", true)
+		return
+	}
+	p.ephID = s.EphemeralMessageID
+	b.mu.Lock()
+	b.pickers[pkey(c.Poll, q.From.ID)] = p
+	b.mu.Unlock()
+	_ = b.TG.Answer(ctx, q.ID, "", false)
+}
+
+func (b *Bot) onPicker(ctx context.Context, q *CallbackQuery, c Callback) {
+	defer b.lock(pkey(c.Poll, q.From.ID))()
+	b.mu.Lock()
+	p := b.pickers[pkey(c.Poll, q.From.ID)]
+	b.mu.Unlock()
+	if p == nil { // after a restart the picker is rebuilt from tfm
+		var ok bool
+		if p, ok = b.loadPicker(ctx, q, c); !ok {
+			return
+		}
+		b.mu.Lock()
+		b.pickers[pkey(c.Poll, q.From.ID)] = p
+		b.mu.Unlock()
+	}
+	if q.Message != nil && q.Message.EphemeralMessageID != 0 {
+		p.ephID = q.Message.EphemeralMessageID
+	}
+	chat := int64(0)
+	if q.Message != nil {
+		chat = q.Message.Chat.ID
+	}
+	var set []tfm.Mark
+	setMark := func(start int64, m string) {
+		var mp *string
+		if m != "" {
+			mm := m
+			mp = &mm
+		}
+		set = append(set, tfm.Mark{Start: start, Mark: mp})
+	}
+	days := Days(p.poll, p.loc())
+	idx := atoi(c.Arg)
+	patch := false
+	toast := ""
+	switch c.Op {
+	case OpDay:
+		if idx >= 0 && idx < len(days) {
+			p.day = idx
+		}
+	case OpToggle:
+		if idx < 0 || idx >= len(p.poll.Slots) {
+			_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+			return
+		}
+		start := p.poll.Slots[idx]
+		setMark(start, CycleMark(p.marks[start]))
+		p.day = DayOf(p.poll, p.loc(), idx)
+		patch = true
+	case OpAllDay, OpReset:
+		if idx < 0 || idx >= len(days) {
+			return
+		}
+		p.day = idx
+		for _, si := range days[idx].Slots {
+			if c.Op == OpAllDay {
+				setMark(p.poll.Slots[si], "yes")
+			} else {
+				setMark(p.poll.Slots[si], "")
+			}
+		}
+		patch = true
+	case OpCant:
+		for start := range p.marks {
+			setMark(start, "")
+		}
+		patch, toast = true, "Записал: вы не сможете"
+	case OpDone:
+		_ = b.TG.Answer(ctx, q.ID, "Ответ сохранён", false)
+		if err := b.TG.EditEphemeralText(ctx, chat, q.From.ID, p.ephID, "✅ Спасибо, ответ сохранён. Его можно изменить, пока приём открыт: нажмите «Выбрать время» на карточке.", nil); err != nil {
+			slog.Warn("close picker", "err", err)
+		}
+		return
+	case OpTZ:
+		next := 0
+		for i, ct := range cities {
+			if ct.Zone == p.tz {
+				next = (i + 1) % len(cities)
+			}
+		}
+		p.tz = cities[next].Zone
+		b.State.SetTZ(q.From.ID, p.tz)
+		p.day = 0
+	}
+	if patch {
+		sort.Slice(set, func(i, j int) bool { return set[i].Start < set[j].Start })
+		if _, err := b.TFM.Patch(ctx, q.From.ID, c.Poll, tfm.PatchInput{Name: q.From.DisplayName(), Set: set}); err != nil {
+			slog.Warn("patch", "err", err)
+			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+			return
+		}
+		for _, m := range set {
+			if m.Mark == nil {
+				delete(p.marks, m.Start)
+			} else {
+				p.marks[m.Start] = *m.Mark
+			}
+		}
+		b.touchCard(c.Poll)
+	}
+	_ = b.TG.Answer(ctx, q.ID, toast, false)
+	if p.day >= len(Days(p.poll, p.loc())) {
+		p.day = 0
+	}
+	if err := b.TG.EditEphemeralText(ctx, chat, q.From.ID, p.ephID, p.text(), Picker(p.poll, p.marks, p.loc(), p.day)); err != nil && !isNotModified(err) {
+		slog.Warn("edit picker", "err", err)
+	}
+}
+
+func (b *Bot) candidatesText(v *tfm.PollView, cs *tfm.CandidatesResult) string {
+	loc, _ := time.LoadLocation(v.TZ)
+	if loc == nil {
+		loc = time.UTC
+	}
+	if len(cs.Candidates) == 0 {
+		return fmt.Sprintf("📅 %s\n\nОтветили: %d. Общего времени пока нет. Подождите ответов или создайте встречу с более широкими окнами.", v.Title, v.RespondedN)
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "📅 %s\nОтветили: %d. Лучшие варианты (пояс %s):\n", v.Title, v.RespondedN, v.TZ)
+	for i, c := range cs.Candidates {
+		fmt.Fprintf(&sb, "\n%d. %s — ✅ %d, ❓ %d", i+1, fmtRange(c.Start, c.Dur, loc), c.YesN, c.MaybeN)
+		if len(c.Yes) > 0 {
+			fmt.Fprintf(&sb, "\n   ✅ %s", strings.Join(c.Yes, ", "))
+		}
+		if len(c.Maybe) > 0 {
+			fmt.Fprintf(&sb, "\n   ❓ %s", strings.Join(c.Maybe, ", "))
+		}
+		if len(c.Cant) > 0 {
+			fmt.Fprintf(&sb, "\n   ✕ %s", strings.Join(c.Cant, ", "))
+		}
+	}
+	return sb.String()
+}
+
+func candArg(start, dur int64) string {
+	return strconv.FormatInt(start, 36) + "." + strconv.FormatInt(dur, 36)
+}
+
+func parseCandArg(s string) (start, dur int64, ok bool) {
+	a, d, found := strings.Cut(s, ".")
+	if !found {
+		return 0, 0, false
+	}
+	st, e1 := strconv.ParseInt(a, 36, 64)
+	du, e2 := strconv.ParseInt(d, 36, 64)
+	return st, du, e1 == nil && e2 == nil
+}
+
+func (b *Bot) showSummary(ctx context.Context, q *CallbackQuery, c Callback, note string) {
+	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
+	if err != nil {
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		return
+	}
+	cs, err := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 5)
+	if err != nil {
+		_ = b.TG.Answer(ctx, q.ID, "Итоги видит организатор встречи", true)
+		return
+	}
+	text := b.candidatesText(v, cs)
+	if note != "" {
+		text = note + "\n\n" + text
+	}
+	var kb Keyboard
+	if v.Role == "organizer" && v.State == tfm.StateOpen {
+		var row []Button
+		for i, cand := range cs.Candidates {
+			row = append(row, Button{itoa(i + 1), Callback{c.Poll, OpPick, candArg(cand.Start, cand.Dur)}.Encode()})
+		}
+		if len(row) > 0 {
+			kb = append(kb, row)
+		}
+		kb = append(kb, []Button{{"Обновить", Callback{c.Poll, OpSummary, ""}.Encode()}})
+	}
+	b.sendOrEdit(ctx, q, text, kb)
+}
+
+// sendOrEdit edits the ephemeral message the tap came from, or opens a new one in reply to the tap.
+func (b *Bot) sendOrEdit(ctx context.Context, q *CallbackQuery, text string, kb Keyboard) {
+	if q.Message != nil && q.Message.EphemeralMessageID != 0 {
+		_ = b.TG.Answer(ctx, q.ID, "", false)
+		if err := b.TG.EditEphemeralText(ctx, q.Message.Chat.ID, q.From.ID, q.Message.EphemeralMessageID, text, kb); err != nil && !isNotModified(err) {
+			slog.Warn("edit summary", "err", err)
+		}
+		return
+	}
+	_, err := b.TG.Send(ctx, SendParams{ChatID: q.Message.Chat.ID, ThreadID: q.Message.ThreadID, Text: text, Keyboard: kb,
+		Ephemeral: &Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
+	if err != nil {
+		slog.Error("send summary", "err", err)
+		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть итоги", true)
+		return
+	}
+	_ = b.TG.Answer(ctx, q.ID, "", false)
+}
+
+func (b *Bot) onSummary(ctx context.Context, q *CallbackQuery, c Callback) {
+	switch c.Op {
+	case OpSummary:
+		b.showSummary(ctx, q, c, "")
+	case OpPick:
+		start, dur, ok := parseCandArg(c.Arg)
+		if !ok {
+			_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+			return
+		}
+		v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
+		if err != nil {
+			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+			return
+		}
+		loc, _ := time.LoadLocation(v.TZ)
+		if loc == nil {
+			loc = time.UTC
+		}
+		kb := Keyboard{{{"Назначить", Callback{c.Poll, OpConfirm, c.Arg}.Encode()}, {"Назад", Callback{c.Poll, OpSummary, ""}.Encode()}}}
+		b.sendOrEdit(ctx, q, fmt.Sprintf("Назначить встречу «%s» на %s (%s)?\n\nВ группе появится сообщение, участникам уйдёт файл календаря.", v.Title, fmtRange(start, dur, loc), v.TZ), kb)
+	case OpConfirm:
+		b.finalize(ctx, q, c)
+	}
+}
+
+func (b *Bot) finalize(ctx context.Context, q *CallbackQuery, c Callback) {
+	start, dur, ok := parseCandArg(c.Arg)
+	if !ok {
+		_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+		return
+	}
+	defer b.lock("fin:" + c.Poll)()
+	cs, err := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 20)
+	if err != nil {
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		return
+	}
+	res, err := b.TFM.Finalize(ctx, q.From.ID, c.Poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs.Rev})
+	if IsCode(err, "rev_conflict") { // one retry with the fresh revision: the chosen time is checked on the server
+		if cs2, e2 := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 20); e2 == nil {
+			res, err = b.TFM.Finalize(ctx, q.From.ID, c.Poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs2.Rev})
+		}
+	}
+	if err != nil {
+		if IsCode(err, "rev_conflict") || IsCode(err, "slot_not_offered") {
+			b.showSummary(ctx, q, Callback{Poll: c.Poll, Op: OpSummary}, "Данные изменились, проверьте варианты ещё раз.")
+			return
+		}
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		return
+	}
+	p := res.Poll
+	loc, _ := time.LoadLocation(p.TZ)
+	if loc == nil {
+		loc = time.UTC
+	}
+	_ = b.TG.Answer(ctx, q.ID, "Встреча назначена", false)
+	if card := b.State.Card(c.Poll); card != nil {
+		if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, b.cardText(p, 0), nil); err != nil && !isNotModified(err) {
+			slog.Warn("finalize: edit card", "err", err)
+		}
+		ics := ICS(p.ID, p.Title, p.Agenda, p.Final.Start, p.Final.Dur, b.Now())
+		if err := b.TG.SendDocument(ctx, card.ChatID, card.ThreadID, "meeting.ics", fmt.Sprintf("📅 %s — %s (%s). Откройте файл, чтобы добавить в календарь.", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ), ics); err != nil {
+			slog.Warn("finalize: send ics", "err", err)
+		}
+	}
+	if q.Message != nil && q.Message.EphemeralMessageID != 0 {
+		_ = b.TG.EditEphemeralText(ctx, q.Message.Chat.ID, q.From.ID, q.Message.EphemeralMessageID, "✅ Встреча назначена: "+fmtRange(p.Final.Start, p.Final.Dur, loc), nil)
+	}
+}
+
+// RunScheduler closes polls at their deadline: it edits the card and posts a regular group message,
+// because an ephemeral message cannot be pushed to someone.
+func (b *Bot) RunScheduler(ctx context.Context, every time.Duration) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		b.CheckDeadlines(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (b *Bot) CheckDeadlines(ctx context.Context) {
+	polls, err := b.TFM.ListOpen(ctx, 1, 0)
+	if err != nil {
+		slog.Warn("scheduler: list", "err", err)
+		return
+	}
+	for _, p := range polls {
+		if p.Deadline == 0 || b.Now().Unix() < p.Deadline {
+			continue
+		}
+		card := b.State.Card(p.ID)
+		if card == nil || card.Notified {
+			continue
+		}
+		card.Notified = true
+		b.State.PutCard(card)
+		b.refreshCard(ctx, p.ID)
+		kb := Keyboard{{{"Итоги", Callback{p.ID, OpSummary, ""}.Encode()}}}
+		if _, err := b.TG.Send(ctx, SendParams{ChatID: card.ChatID, ThreadID: card.ThreadID, ReplyTo: card.MessageID,
+			Text: fmt.Sprintf("⏰ Приём ответов по встрече «%s» закрыт. Организатор может посмотреть итоги и назначить время.", card.Title), Keyboard: kb}); err != nil {
+			slog.Warn("scheduler: notify", "err", err)
+		}
+	}
+}
