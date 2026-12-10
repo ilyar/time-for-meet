@@ -12,6 +12,9 @@ import (
 
 const base = int64(420000000) // minutes, multiple of 15 and 60
 
+// storeFactory is replaced under the reindexer build tag, so the same contract tests run on both stores.
+var storeFactory = func(t *testing.T) Store { return NewMemStore() }
+
 type env struct {
 	t   *testing.T
 	srv *Server
@@ -21,7 +24,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	e := &env{t: t, now: time.Unix(1_800_000_000, 0)}
-	e.svc = NewService(NewMemStore())
+	e.svc = NewService(storeFactory(t))
 	e.svc.Now = func() time.Time { return e.now }
 	e.srv = NewServer(e.svc, "s3cret", 0)
 	return e

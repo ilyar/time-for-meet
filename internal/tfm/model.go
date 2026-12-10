@@ -18,10 +18,10 @@ const (
 
 // Poll is stored in the "polls" namespace.
 type Poll struct {
-	ID            string  `json:"id" reindex:"id,,pk"`
-	OrganizerID   int64   `json:"organizer_id" reindex:"organizer_id"`
+	ID            string  `json:"id"`
+	OrganizerID   int64   `json:"organizer_id"`
 	OrganizerName string  `json:"organizer_name,omitempty"`
-	Ref           string  `json:"ref,omitempty" reindex:"ref"`
+	Ref           string  `json:"ref,omitempty"`
 	Title         string  `json:"title"`
 	Agenda        string  `json:"agenda,omitempty"`
 	TZ            string  `json:"tz"`
@@ -30,11 +30,11 @@ type Poll struct {
 	SlotStep      int     `json:"slot_step"`
 	Align         int     `json:"align"`
 	Slots         []int64 `json:"slots"`
-	State         string  `json:"state" reindex:"state"`
-	Deadline      int64   `json:"deadline,omitempty" reindex:"deadline"`
+	State         string  `json:"state"`
+	Deadline      int64   `json:"deadline,omitempty"`
 	Reveal        string  `json:"reveal"`
 	Ranking       string  `json:"-"`
-	Final         *Final  `json:"final,omitempty" reindex:"-"`
+	Final         *Final  `json:"final,omitempty"`
 	Rev           int64   `json:"rev"`
 	CreatedAt     int64   `json:"-"`
 	UpdatedAt     int64   `json:"-"`
@@ -48,9 +48,9 @@ type Final struct {
 
 // Response is stored in the "responses" namespace, key PollID+UserID.
 type Response struct {
-	Key       string  `json:"-" reindex:"key,,pk"`
-	PollID    string  `json:"-" reindex:"poll_id"`
-	UserID    int64   `json:"-" reindex:"user_id"`
+	Key       string  `json:"-"`
+	PollID    string  `json:"-"`
+	UserID    int64   `json:"-"`
 	Name      string  `json:"name"`
 	Yes       []int64 `json:"-"`
 	Maybe     []int64 `json:"-"`
