@@ -16,18 +16,52 @@ import (
 	"github.com/ilyar/time-for-meet/internal/tfm"
 )
 
-// TFM is a client of the tfm HTTP API.
+// Transport carries one API call to tfm and returns the HTTP-like status and body.
+type Transport interface {
+	Do(ctx context.Context, user int64, method, path string, body []byte, idem string) (status int, resp []byte, err error)
+}
+
+// TFM is a client of the tfm API over a Transport (the bot-to-bot link in production, HTTP in tests).
 type TFM struct {
-	Base   string
-	Secret string
-	HTTP   *http.Client
+	T Transport
 	// Retries is the number of repeats for calls that are safe to repeat (default 2).
 	Retries int
 	Pause   time.Duration
 }
 
+// NewTFM creates a client over HTTP; used in tests and for local runs.
 func NewTFM(base, secret string) *TFM {
-	return &TFM{Base: base, Secret: secret, HTTP: &http.Client{Timeout: 5 * time.Second}, Retries: 2, Pause: 200 * time.Millisecond}
+	return NewTFMOver(&HTTPTransport{Base: base, Secret: secret, HTTP: &http.Client{Timeout: 5 * time.Second}})
+}
+
+func NewTFMOver(t Transport) *TFM { return &TFM{T: t, Retries: 2, Pause: 200 * time.Millisecond} }
+
+// HTTPTransport calls the tfm HTTP API.
+type HTTPTransport struct {
+	Base, Secret string
+	HTTP         *http.Client
+}
+
+func (h *HTTPTransport) Do(ctx context.Context, user int64, method, path string, body []byte, idem string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, h.Base+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+h.Secret)
+	req.Header.Set("X-Acting-User", strconv.FormatInt(user, 10))
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if idem != "" {
+		req.Header.Set("Idempotency-Key", idem)
+	}
+	resp, err := h.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return resp.StatusCode, raw, nil
 }
 
 func idemKey() string {
@@ -55,26 +89,12 @@ func (c *TFM) do(ctx context.Context, user int64, method, path string, body any,
 				return ctx.Err()
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, method, c.Base+path, bytes.NewReader(payload))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+c.Secret)
-		req.Header.Set("X-Acting-User", strconv.FormatInt(user, 10))
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if idem != "" {
-			req.Header.Set("Idempotency-Key", idem)
-		}
-		resp, err := c.HTTP.Do(req)
+		status, raw, err := c.T.Do(ctx, user, method, path, payload, idem)
 		if err != nil {
 			last = err
 			continue
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		resp.Body.Close()
-		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if status >= 200 && status < 300 {
 			if out != nil && len(raw) > 0 {
 				return json.Unmarshal(raw, out)
 			}
@@ -84,9 +104,9 @@ func (c *TFM) do(ctx context.Context, user int64, method, path string, body any,
 		if json.Unmarshal(raw, &e) != nil || e.Code == "" {
 			e = tfm.Error{Code: "internal", Message: string(raw)}
 		}
-		e.Status = resp.StatusCode
+		e.Status = status
 		last = &e
-		if resp.StatusCode < 500 && resp.StatusCode != 429 {
+		if status < 500 && status != 429 {
 			return last
 		}
 	}

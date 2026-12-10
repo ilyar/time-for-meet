@@ -32,6 +32,8 @@ type Bot struct {
 	Now   func() time.Time
 	// CardDelay is the minimum time between edits of one card (default 3 s).
 	CardDelay time.Duration
+	// PatchDelay is how long taps are collected before one request goes to tfm (default 800 ms).
+	PatchDelay time.Duration
 
 	mu      sync.Mutex
 	wizards map[string]*wizard
@@ -41,7 +43,7 @@ type Bot struct {
 }
 
 func NewBot(tg TGAPI, c *TFM, st *State) *Bot {
-	return &Bot{TG: tg, TFM: c, State: st, Now: time.Now, CardDelay: 3 * time.Second,
+	return &Bot{TG: tg, TFM: c, State: st, Now: time.Now, CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
 		wizards: map[string]*wizard{}, pickers: map[string]*picker{}, locks: map[string]*sync.Mutex{}, edits: map[string]*cardEdit{}}
 }
 

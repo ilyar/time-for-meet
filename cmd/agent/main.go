@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -27,8 +28,13 @@ func main() {
 		return
 	}
 	token, tfmURL, secret := os.Getenv("AGENT_BOT_TOKEN"), env("TFM_URL", "http://tfm:8080"), os.Getenv("TFM_SECRET")
-	if token == "" || secret == "" {
-		slog.Error("AGENT_BOT_TOKEN and TFM_SECRET are required")
+	peerName, peerID := os.Getenv("TFM_BOT_USERNAME"), int64(0)
+	if v := os.Getenv("TFM_BOT_ID"); v != "" {
+		peerID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	viaBot := peerName != "" && peerID != 0
+	if token == "" || (!viaBot && secret == "") {
+		slog.Error("AGENT_BOT_TOKEN is required, plus TFM_BOT_USERNAME and TFM_BOT_ID (bot-to-bot link to tfm) or TFM_SECRET (HTTP)")
 		os.Exit(1)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -45,8 +51,16 @@ func main() {
 		slog.Error("load state", "err", err)
 		os.Exit(1)
 	}
-	bot := agent.NewBot(tg, agent.NewTFM(tfmURL, secret), st)
-	slog.Info("agent started", "bot", "@"+me.Username, "tfm", tfmURL)
+	client := agent.NewTFM(tfmURL, secret)
+	var link *agent.BotTransport
+	if viaBot {
+		link = agent.NewBotTransport(peerID, func(ctx context.Context, text string) error {
+			return tg.SendText(ctx, "@"+peerName, text)
+		})
+		client = agent.NewTFMOver(link)
+	}
+	bot := agent.NewBot(tg, client, st)
+	slog.Info("agent started", "bot", "@"+me.Username, "tfm", map[bool]string{true: "bot-to-bot @" + peerName, false: tfmURL}[viaBot])
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"ok"}`)) })
@@ -71,6 +85,10 @@ func main() {
 		}
 		for _, u := range us {
 			offset = u.UpdateID + 1
+			if link != nil && u.Message != nil && u.Message.From != nil && u.Message.From.ID == peerID {
+				link.OnMessage(peerID, u.Message.Text) // a reply of the tfm bot, not a chat message
+				continue
+			}
 			go bot.Handle(ctx, u)
 		}
 	}

@@ -3,10 +3,13 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -26,10 +29,16 @@ func main() {
 		}
 		return
 	}
+	botToken := os.Getenv("TFM_BOT_TOKEN")
 	secret := os.Getenv("TFM_SECRET")
-	if secret == "" {
-		slog.Error("TFM_SECRET is required")
+	if secret == "" && botToken == "" {
+		slog.Error("TFM_SECRET (HTTP API) or TFM_BOT_TOKEN (bot-to-bot link) is required")
 		os.Exit(1)
+	}
+	if secret == "" { // bot-only mode: the HTTP handler stays reachable only through the bot link
+		b := make([]byte, 24)
+		_, _ = rand.Read(b)
+		secret = hex.EncodeToString(b)
 	}
 	store, err := openStore(env("TFM_DB", "builtin:///data/tfm"))
 	if err != nil {
@@ -45,9 +54,18 @@ func main() {
 			}
 		}
 	}()
-	srv := &http.Server{Addr: env("TFM_ADDR", ":8080"), Handler: tfm.NewServer(svc, secret, 20), ReadHeaderTimeout: 5 * time.Second}
+	handler := tfm.NewServer(svc, secret, 20)
+	srv := &http.Server{Addr: env("TFM_ADDR", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	if botToken != "" {
+		peer, err := strconv.ParseInt(os.Getenv("TFM_PEER_ID"), 10, 64)
+		if err != nil || peer == 0 {
+			slog.Error("TFM_PEER_ID (Telegram id of @EverUniverAgent) is required with TFM_BOT_TOKEN")
+			os.Exit(1)
+		}
+		go runBot(ctx, tfm.NewTGClient(botToken), tfm.NewBotServer(handler, secret, peer, nil), peer)
+	}
 	go func() {
 		<-ctx.Done()
 		sh, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -66,4 +84,32 @@ func env(k, def string) string {
 		return v
 	}
 	return def
+}
+
+// runBot reads Telegram messages and gives the ones from the peer bot to the BotServer.
+func runBot(ctx context.Context, tg *tfm.TGClient, bs *tfm.BotServer, peer int64) {
+	bs.Send = tg.SendText
+	id, name, err := tg.Me(ctx)
+	if err != nil {
+		slog.Error("bot token check failed", "err", err)
+		os.Exit(1)
+	}
+	slog.Info("tfm bot started", "bot", "@"+name, "id", id, "peer", peer)
+	offset := 0
+	for ctx.Err() == nil {
+		msgs, next, err := tg.Updates(ctx, offset, 30)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.Warn("getUpdates", "err", err)
+			time.Sleep(2 * time.Second)
+			continue
+		}
+		offset = next
+		for _, m := range msgs {
+			m := m
+			go bs.OnMessage(ctx, m.From, m.Chat, m.Text)
+		}
+	}
 }

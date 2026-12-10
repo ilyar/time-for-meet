@@ -111,14 +111,40 @@ type scene struct {
 	cq  int
 }
 
-func newScene(t *testing.T) *scene {
-	srv := httptest.NewServer(tfm.NewServer(tfm.NewService(tfm.NewMemStore()), "sec", 0))
+func newScene(t *testing.T) *scene { return newSceneOver(t, false) }
+
+const (
+	agentID = int64(9107630308)
+	tfmID   = int64(9239221102)
+)
+
+// newSceneOver builds the scene; with viaBot the agent reaches tfm through the bot-to-bot link
+// (messages carried in-process), otherwise over HTTP.
+func newSceneOver(t *testing.T, viaBot bool) *scene {
+	httpSrv := tfm.NewServer(tfm.NewService(tfm.NewMemStore()), "sec", 0)
+	srv := httptest.NewServer(httpSrv)
 	t.Cleanup(srv.Close)
 	s := &scene{t: t, tg: newFake(), now: time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)}
 	st, _ := LoadState("")
-	s.b = NewBot(s.tg, NewTFM(srv.URL, "sec"), st)
+	client := NewTFM(srv.URL, "sec")
+	if viaBot {
+		var bt *BotTransport
+		bs := tfm.NewBotServer(httpSrv, "sec", agentID, func(ctx context.Context, chat int64, text string) error {
+			go bt.OnMessage(tfmID, text)
+			return nil
+		})
+		bs.MinGap = 0
+		bt = NewBotTransport(tfmID, func(ctx context.Context, text string) error {
+			go bs.OnMessage(ctx, agentID, 777, text)
+			return nil
+		})
+		bt.throttle.Gap = 0
+		client = NewTFMOver(bt)
+	}
+	s.b = NewBot(s.tg, client, st)
 	s.b.Now = func() time.Time { return s.now }
 	s.b.CardDelay = 0
+	s.b.PatchDelay = 20 * time.Millisecond
 	return s
 }
 
@@ -219,8 +245,11 @@ func (s *scene) publishPoll(extra ...string) string {
 	return id
 }
 
-func TestFullScenario(t *testing.T) {
-	s := newScene(t)
+func TestFullScenario(t *testing.T) { runFullScenario(t, newScene(t)) }
+
+func TestFullScenarioOverBotLink(t *testing.T) { runFullScenario(t, newSceneOver(t, true)) }
+
+func runFullScenario(t *testing.T, s *scene) {
 	poll := s.publishPoll()
 	card := s.b.State.Card(poll)
 	if txt := s.tg.msg(card.MessageID).Text; !strings.Contains(txt, "Синк команды") || !strings.Contains(txt, "Ответили: 0") {
@@ -284,9 +313,7 @@ func TestFullScenario(t *testing.T) {
 	}
 	// answers after finalization are refused
 	s.tap(bob, t10, pb)
-	if !strings.Contains(s.tg.lastAnswer(), "закрыт") {
-		t.Fatalf("late tap: %q", s.tg.lastAnswer())
-	}
+	waitFor(t, "closed warning on the picker", func() bool { return strings.Contains(s.tg.e(pb).Text, "закрыт") })
 }
 
 func TestDeadlineMessage(t *testing.T) {
@@ -337,5 +364,45 @@ func TestMeetInPrivateAndICS(t *testing.T) {
 		if len(l) > 75 {
 			t.Errorf("line over 75 octets: %d", len(l))
 		}
+	}
+}
+
+type countingTransport struct {
+	Transport
+	mu      sync.Mutex
+	patches int
+}
+
+func (c *countingTransport) Do(ctx context.Context, user int64, method, path string, body []byte, idem string) (int, []byte, error) {
+	if method == "PATCH" {
+		c.mu.Lock()
+		c.patches++
+		c.mu.Unlock()
+	}
+	return c.Transport.Do(ctx, user, method, path, body, idem)
+}
+
+func TestRapidTapsBecomeOnePatch(t *testing.T) {
+	s := newScene(t)
+	ct := &countingTransport{Transport: s.b.TFM.T}
+	s.b.TFM.T = ct
+	s.b.PatchDelay = 300 * time.Millisecond
+	poll := s.publishPoll()
+	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
+	pb := s.lastEphID()
+	tap := findBtn(s.tg.e(pb).KB, "✕ 10:00")
+	for i := 0; i < 20; i++ { // 20 taps in a row: yes, maybe, none, ...
+		s.tap(bob, tap, pb)
+	}
+	// 20 taps = 6 full cycles + 2: the slot ends as "maybe"; the screen shows it at once
+	if findBtn(s.tg.e(pb).KB, "❓ 10:00") == "" {
+		t.Fatalf("screen is behind the taps: %+v", s.tg.e(pb).KB[1])
+	}
+	waitFor(t, "one patch", func() bool { ct.mu.Lock(); defer ct.mu.Unlock(); return ct.patches >= 1 })
+	time.Sleep(400 * time.Millisecond)
+	ct.mu.Lock()
+	defer ct.mu.Unlock()
+	if ct.patches != 1 {
+		t.Fatalf("%d PATCH requests for 20 taps", ct.patches)
 	}
 }

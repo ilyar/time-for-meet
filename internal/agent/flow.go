@@ -21,6 +21,12 @@ type picker struct {
 	dur   int
 	day   int
 	marks Marks
+
+	// taps are applied to the screen at once and sent to tfm in one PATCH after PatchDelay
+	pending map[int64]*string
+	needRow bool
+	name    string
+	timer   *time.Timer
 }
 
 func pkey(poll string, user int64) string { return poll + "|" + strconv.FormatInt(user, 10) }
@@ -234,6 +240,10 @@ func (b *Bot) onPicker(ctx context.Context, q *CallbackQuery, c Callback) {
 		}
 		patch, toast = true, "Записал: вы не сможете"
 	case OpDone:
+		if err := b.flushLocked(ctx, c.Poll, q.From.ID, p); err != nil {
+			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+			return
+		}
 		_ = b.TG.Answer(ctx, q.ID, "Ответ сохранён", false)
 		if err := b.TG.EditEphemeralText(ctx, chat, q.From.ID, p.ephID, "✅ Спасибо, ответ сохранён. Его можно изменить, пока приём открыт: нажмите «Выбрать время» на карточке.", nil); err != nil {
 			slog.Warn("close picker", "err", err)
@@ -251,20 +261,20 @@ func (b *Bot) onPicker(ctx context.Context, q *CallbackQuery, c Callback) {
 		p.day = 0
 	}
 	if patch {
-		sort.Slice(set, func(i, j int) bool { return set[i].Start < set[j].Start })
-		if _, err := b.TFM.Patch(ctx, q.From.ID, c.Poll, tfm.PatchInput{Name: q.From.DisplayName(), Set: set}); err != nil {
-			slog.Warn("patch", "err", err)
-			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
-			return
+		p.name = q.From.DisplayName()
+		if p.pending == nil {
+			p.pending = map[int64]*string{}
 		}
+		p.needRow = true
 		for _, m := range set {
+			p.pending[m.Start] = m.Mark
 			if m.Mark == nil {
 				delete(p.marks, m.Start)
 			} else {
 				p.marks[m.Start] = *m.Mark
 			}
 		}
-		b.touchCard(c.Poll)
+		b.schedulePatch(c.Poll, q.From.ID, chat, p)
 	}
 	_ = b.TG.Answer(ctx, q.ID, toast, false)
 	if p.day >= len(Days(p.poll, p.loc())) {
@@ -472,4 +482,54 @@ func (b *Bot) CheckDeadlines(ctx context.Context) {
 			slog.Warn("scheduler: notify", "err", err)
 		}
 	}
+}
+
+// schedulePatch arms the one-shot timer that sends the accumulated taps. The caller holds the picker lock.
+func (b *Bot) schedulePatch(poll string, user, chat int64, p *picker) {
+	if p.timer != nil {
+		return
+	}
+	p.timer = time.AfterFunc(b.PatchDelay, func() {
+		defer b.lock(pkey(poll, user))()
+		p.timer = nil
+		ctx := context.Background()
+		if err := b.flushLocked(ctx, poll, user, p); err != nil {
+			slog.Warn("patch", "err", err)
+			// the screen showed marks that tfm refused: say so and show the stored state
+			if v, e := b.TFM.GetPoll(ctx, user, poll); e == nil {
+				p.marks = Marks{}
+				if v.MyResponse != nil {
+					for _, m := range v.MyResponse.Marks {
+						if m.Mark != nil {
+							p.marks[m.Start] = *m.Mark
+						}
+					}
+				}
+			}
+			_ = b.TG.EditEphemeralText(ctx, chat, user, p.ephID, "⚠ "+tfmMessage(err)+".\n\n"+p.text(), nil)
+		}
+	})
+}
+
+// flushLocked sends the pending taps as one PATCH. The caller holds the picker lock.
+func (b *Bot) flushLocked(ctx context.Context, poll string, user int64, p *picker) error {
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	if !p.needRow {
+		return nil
+	}
+	var set []tfm.Mark
+	for start, m := range p.pending {
+		set = append(set, tfm.Mark{Start: start, Mark: m})
+	}
+	sort.Slice(set, func(i, j int) bool { return set[i].Start < set[j].Start })
+	if _, err := b.TFM.Patch(ctx, user, poll, tfm.PatchInput{Name: p.name, Set: set}); err != nil {
+		p.pending, p.needRow = nil, false
+		return err
+	}
+	p.pending, p.needRow = nil, false
+	b.touchCard(poll)
+	return nil
 }

@@ -226,3 +226,11 @@ func (t *Telegram) SendDocument(ctx context.Context, chatID int64, threadID int,
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	return t.do(req, nil)
 }
+
+// RetryAfterSeconds lets the throttle honour Telegram's flood control.
+func (e *APIError) RetryAfterSeconds() int { return e.RetryAfter }
+
+// SendText sends a plain text message to a chat given by id or by "@username" (bot-to-bot in private).
+func (t *Telegram) SendText(ctx context.Context, chat any, text string) error {
+	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": text}, nil)
+}
