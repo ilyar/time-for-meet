@@ -2,9 +2,9 @@
 
 | # | Criterion | Result |
 |---|-----------|--------|
-| 1 | Ephemeral message in a group edits its keyboard 20+ times in a row | **not checked**: needs a real bot token and a test group |
-| 2 | 40+ buttons in one ephemeral message (agreed fallback threshold: 35) | **not checked**: same |
-| 3 | Ephemeral message lives 24 h or is re-created by one tap | **not checked**: same |
+| 1 | Ephemeral message in a group edits its keyboard 20+ times in a row | **pass**: 25 consecutive `editEphemeralMessageReplyMarkup` calls in a real supergroup, all ok, 0.4-0.9 s each, no 429 |
+| 2 | 40+ buttons in one ephemeral message (agreed fallback threshold: 35) | **pass**: 40 inline buttons (4 per row) sent and rendered ("visible only to you"); a tap on a button arrived as `callback_query` and the keyboard was updated |
+| 3 | Ephemeral message lives 24 h or is re-created by one tap | **partly**: still editable 565 s after sending. 24 h not verified; the re-create-by-one-tap fallback is available because a card button tap always allows a new ephemeral message |
 | 4 | Go client can call the ephemeral methods | **pass at code level**: `github.com/go-telegram/bot` v1.31.1 (Bot API 10.5) and `github.com/mymmrac/telego` v1.14.0 have `EditEphemeralMessage{Text,Media,Caption,ReplyMarkup}` and `DeleteEphemeralMessage`. Not yet called against the real API |
 | 5 | Reindexer builtin builds into a static binary and keeps data after restart | **pass on glibc**: `github.com/restream/reindexer/v5` v5.19.0, cgo, `-linkmode external -extldflags "-static"`, `ldd`: not a dynamic executable, 36 MB; the data directory survives a restart. **musl not verified**: this machine has no Alpine or musl C++ toolchain; the recipe must be re-run in the Alpine builder image (task 12) |
 
@@ -17,3 +17,14 @@
 4. glibc static prints linker warnings about `getaddrinfo` and `getpwnam_r`; musl removes them, which is one more reason to build on Alpine.
 
 Note for the plan: the libreindexer build is slow, so the builder image must be cached (build libreindexer in its own Docker layer).
+
+## Observed facts about ephemeral messages (real API, 2026-12-10)
+
+- `sendMessage` with `ephemeral_message_parameters {receiver_user_id, callback_query_id}` works in a supergroup. The result has `message_id: 0` and a separate `ephemeral_message_id`; edits use `editEphemeralMessageReplyMarkup {chat_id, receiver_user_id, ephemeral_message_id, reply_markup}`.
+- A tap on a button inside an ephemeral message arrives as a normal `callback_query`; `message.ephemeral_message_id` and `message.receiver_user` identify it, so callback handling needs no stored message map.
+- The `getUpdates` stream also shows the group migrating to a supergroup (chat id changes): the agent must handle `migrate_to_chat_id`.
+- Script: `script/spike/ephemeral_spike.py` (reads the bot token from the environment, never writes it).
+
+## Decision
+
+Criteria 1 and 2 pass, so the main path (ephemeral picker in the group) stays and plan B is not triggered. Criterion 3 (24 h) stays open; mitigation is already designed: the picker is re-created with one tap on the card.
