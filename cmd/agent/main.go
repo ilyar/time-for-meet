@@ -46,7 +46,7 @@ func main() {
 		slog.Error("Telegram token check failed", "err", err)
 		os.Exit(1)
 	}
-	st, err := agent.LoadState(env("AGENT_STATE", "/data/agent.json"))
+	st, err := loadState(env("AGENT_STATE", "/data/agent.json"))
 	if err != nil {
 		slog.Error("load state", "err", err)
 		os.Exit(1)

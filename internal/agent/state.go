@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,10 +24,19 @@ type UserPrefs struct {
 	TZ string `json:"tz"` // IANA zone, also the default for polls they organise
 }
 
+// Persistence stores cards and user preferences durably (Reindexer in production, nil for the JSON file).
+type Persistence interface {
+	Load() (map[string]*Card, map[int64]UserPrefs, error)
+	PutCard(c *Card) error
+	PutUser(id int64, p UserPrefs) error
+	DeleteUser(id int64) error
+}
+
 // State is small and kept in a JSON file; the plan moves it to Reindexer when agent gets its own database.
 type State struct {
 	mu    sync.Mutex
 	path  string
+	db    Persistence
 	Cards map[string]*Card    `json:"cards"`
 	Users map[int64]UserPrefs `json:"users"`
 }
@@ -55,8 +65,25 @@ func LoadState(path string) (*State, error) {
 	return s, nil
 }
 
+// OpenState builds a State on a database.
+func OpenState(db Persistence) (*State, error) {
+	cards, users, err := db.Load()
+	if err != nil {
+		return nil, err
+	}
+	return &State{db: db, Cards: cards, Users: users}, nil
+}
+
+func (s *State) persistCard(c *Card) {
+	if s.db != nil {
+		if err := s.db.PutCard(c); err != nil {
+			slog.Error("persist card", "err", err)
+		}
+	}
+}
+
 func (s *State) saveLocked() {
-	if s.path == "" {
+	if s.db != nil || s.path == "" {
 		return
 	}
 	b, _ := json.MarshalIndent(s, "", " ")
@@ -81,6 +108,7 @@ func (s *State) PutCard(c *Card) {
 	defer s.mu.Unlock()
 	cp := *c
 	s.Cards[c.PollID] = &cp
+	s.persistCard(&cp)
 	s.saveLocked()
 }
 
@@ -94,6 +122,9 @@ func (s *State) SetTZ(user int64, tz string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Users[user] = UserPrefs{TZ: tz}
+	if s.db != nil {
+		_ = s.db.PutUser(user, s.Users[user])
+	}
 	s.saveLocked()
 }
 
@@ -101,6 +132,9 @@ func (s *State) DeleteUser(user int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.Users, user)
+	if s.db != nil {
+		_ = s.db.DeleteUser(user)
+	}
 	s.saveLocked()
 }
 
@@ -112,6 +146,7 @@ func (s *State) MigrateChat(oldID, newID int64) int {
 	for _, c := range s.Cards {
 		if c.ChatID == oldID {
 			c.ChatID = newID
+			s.persistCard(c)
 			n++
 		}
 	}
