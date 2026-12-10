@@ -526,16 +526,6 @@ func (b *Bot) onLumaLink(ctx context.Context, m *Message) bool {
 		return false
 	}
 	defer b.lock("fin:" + card.PollID)()
-	ev := &LumaEvent{URL: link}
-	if b.Luma != nil {
-		e, err := b.Luma.Lookup(ctx, link)
-		if err != nil {
-			slog.Warn("luma lookup", "err", err)
-			b.reply(ctx, m, "Не получилось получить событие по этой ссылке ("+err.Error()+"). Проверьте ссылку и пришлите ещё раз.")
-			return true
-		}
-		ev = e
-	}
 	res, err := b.doFinalize(ctx, card.OrganizerID, card.PollID, card.PropStart, card.PropDur)
 	if err != nil {
 		b.reply(ctx, m, "Не удалось зафиксировать время: "+tfmMessage(err)+".")
@@ -549,13 +539,7 @@ func (b *Bot) onLumaLink(ctx context.Context, m *Message) bool {
 	card.Awaiting = false
 	b.State.PutCard(card)
 	text := fmt.Sprintf("✅ %s\n\n🕒 %s (%s)", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ)
-	if ev.Location != "" {
-		text += "\n📍 " + ev.Location
-	}
-	text += "\n🔗 " + ev.URL
-	if !ev.Start.IsZero() && ev.Start.Unix()/60 != p.Final.Start {
-		text += "\n\n⚠ В Luma время начала другое: " + fmtRange(ev.Start.Unix()/60, p.Final.Dur, loc) + ". Проверьте событие."
-	}
+	text += "\n🔗 " + link
 	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, nil); err != nil && !isNotModified(err) {
 		slog.Warn("final: edit card", "err", err)
 	}
@@ -563,7 +547,7 @@ func (b *Bot) onLumaLink(ctx context.Context, m *Message) bool {
 	if desc != "" {
 		desc += "\n"
 	}
-	ics := ICS(p.ID, p.Title, desc+ev.URL, p.Final.Start, p.Final.Dur, b.Now())
+	ics := ICS(p.ID, p.Title, desc+link, p.Final.Start, p.Final.Dur, b.Now())
 	if _, err := b.TG.Send(ctx, SendParams{ChatID: card.ChatID, ThreadID: card.ThreadID, ReplyTo: card.MessageID, Text: text}); err != nil {
 		slog.Warn("final: post", "err", err)
 	}

@@ -34,8 +34,6 @@ type Bot struct {
 	CardDelay time.Duration
 	// PatchDelay is how long taps are collected before one request goes to tfm (default 800 ms).
 	PatchDelay time.Duration
-	// Luma resolves the event link the organizer sends; nil accepts the link without reading it.
-	Luma EventSource
 
 	mu      sync.Mutex
 	wizards map[string]*wizard

@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -104,20 +103,12 @@ func (f *fakeTG) lastAnswer() string {
 
 const chat = int64(-1001)
 
-type fakeLuma struct {
-	ev  *LumaEvent
-	err error
-}
-
-func (f *fakeLuma) Lookup(_ context.Context, link string) (*LumaEvent, error) { return f.ev, f.err }
-
 type scene struct {
-	luma *fakeLuma
-	t    *testing.T
-	b    *Bot
-	tg   *fakeTG
-	now  time.Time
-	cq   int
+	t   *testing.T
+	b   *Bot
+	tg  *fakeTG
+	now time.Time
+	cq  int
 }
 
 func newScene(t *testing.T) *scene { return newSceneOver(t, false) }
@@ -150,9 +141,7 @@ func newSceneOver(t *testing.T, viaBot bool) *scene {
 		bt.throttle.Gap = 0
 		client = NewTFMOver(bt)
 	}
-	s.luma = &fakeLuma{}
 	s.b = NewBot(s.tg, client, st)
-	s.b.Luma = s.luma
 	s.b.Now = func() time.Time { return s.now }
 	s.b.CardDelay = 0
 	s.b.PatchDelay = 20 * time.Millisecond
@@ -355,11 +344,10 @@ func runFullScenario(t *testing.T, s *scene) {
 		t.Fatal("finalized without the organizer's link")
 	}
 	// the organizer sends the link as a reply to the card
-	s.luma.ev = &LumaEvent{URL: "https://luma.com/k3nk5232", Title: "Синк", Location: "Google Meet"}
 	s.reply(ann, card.MessageID, "вот событие https://luma.com/k3nk5232")
 	waitFor(t, "final card", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "luma.com/k3nk5232") })
 	final := s.tg.msg(card.MessageID).Text
-	if !strings.Contains(final, "Google Meet") || strings.Contains(final, "⚠") || s.tg.msg(card.MessageID).KB != nil {
+	if !strings.Contains(final, "Синк команды") || s.tg.msg(card.MessageID).KB != nil {
 		t.Fatalf("card after finalize: %q", final)
 	}
 	if len(s.tg.docs) != 1 || !strings.Contains(s.tg.docs[0], "BEGIN:VEVENT") || !strings.Contains(s.tg.docs[0], "luma.com/k3nk5232") {
@@ -508,12 +496,10 @@ func TestLumaFailureCancelAndRestart(t *testing.T) {
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "1"), sm)
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "Назначить"), sm)
 
-	// Luma cannot read the link: the organizer is told, the meeting keeps waiting
-	s.luma.err = errors.New("no such event")
-	before := len(s.tg.sent)
-	s.reply(ann, card.MessageID, "https://luma.com/zzzzzz")
-	if len(s.tg.sent) != before+1 || !strings.Contains(s.tg.sent[before].Text, "Не получилось") || !s.b.State.Card(poll).Awaiting {
-		t.Fatalf("lookup failure handling: %+v", s.tg.sent[before:])
+	// a message without a link does not finish the meeting
+	s.reply(ann, card.MessageID, "сейчас создам событие")
+	if !s.b.State.Card(poll).Awaiting {
+		t.Fatal("the meeting stopped waiting for the link")
 	}
 	// restart: the old poll closes, a new wizard opens for the same title
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "заново"), sm)
@@ -533,18 +519,11 @@ func TestLumaFailureCancelAndRestart(t *testing.T) {
 	waitFor(t, "cancelled card", func() bool { return strings.Contains(s.tg.msg(c2.MessageID).Text, "отменена") })
 }
 
-func TestApifyParsing(t *testing.T) {
-	raw := []byte(`[{"api_id":"evt-1","event_page_url":"https://luma.com/other","event":{"name":"Другое"}},
-	 {"api_id":"evt-2","event_page_url":"https://luma.com/k3nk5232","start_at":"2026-12-15T10:00:00.000Z",
-	  "event":{"name":"Что может Harness","start_at":"2026-12-15T10:00:00.000Z","end_at":"2026-12-15T11:00:00.000Z","timezone":"Europe/Berlin","geo_address_info":{"full_address":"Berlin"}}}]`)
-	ev, err := parseApifyItems(raw, "k3nk5232")
-	if err != nil || ev.Title != "Что может Harness" || ev.Location != "Berlin" || ev.Start.Hour() != 10 || ev.TZ != "Europe/Berlin" {
-		t.Fatalf("%v %+v", err, ev)
-	}
-	if _, err := parseApifyItems(raw, "nope"); err == nil {
-		t.Fatal("found a missing event")
-	}
+func TestFindLumaLink(t *testing.T) {
 	if l, slug, ok := FindLumaLink("смотри https://luma.com/k3nk5232?x=1 тут"); !ok || slug != "k3nk5232" || !strings.HasPrefix(l, "https://luma.com/") {
 		t.Fatalf("%q %q %v", l, slug, ok)
+	}
+	if _, _, ok := FindLumaLink("https://example.com/k3nk5232"); ok {
+		t.Fatal("foreign link accepted")
 	}
 }

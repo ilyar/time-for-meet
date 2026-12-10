@@ -15,7 +15,6 @@ Both bots must have **Bot-to-Bot Communication Mode** enabled in @BotFather, oth
 | `.env` | `AGENT_BOT_TOKEN` | token of @EverUniverAgent |
 | `.env` | `TFM_BOT_ID`, `AGENT_BOT_ID` | numeric ids of the bots: the part of each token before the colon |
 | `.env` | `TFM_BOT_USERNAME` | `time_for_meet_bot` (default) |
-| `.env` | `APIFY_TOKEN`, `LUMA_CALENDAR` | optional: Apify token and the slug of the organizer's Luma calendar; without them the Luma link is accepted but the event is not read |
 | `.env` | `IMAGE_TAG` | `claude-project-thread-46p0v3` (the development branch), a commit tag such as `sha-abc1234`, or `main` after the merge |
 | GitHub | Packages visibility | images are private by default: make both packages public, or run `docker login ghcr.io` on the VPS with a personal access token that has `read:packages` |
 
