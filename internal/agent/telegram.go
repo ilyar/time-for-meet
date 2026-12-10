@@ -99,6 +99,7 @@ type Message struct {
 	MessageID          int    `json:"message_id"`
 	EphemeralMessageID int64  `json:"ephemeral_message_id"`
 	ThreadID           int    `json:"message_thread_id"`
+	MigrateToChatID    int64  `json:"migrate_to_chat_id"`
 	From               *User  `json:"from"`
 	Chat               Chat   `json:"chat"`
 	Text               string `json:"text"`

@@ -103,3 +103,20 @@ func (s *State) DeleteUser(user int64) {
 	delete(s.Users, user)
 	s.saveLocked()
 }
+
+// MigrateChat moves the cards of a group that became a supergroup to its new chat id.
+func (s *State) MigrateChat(oldID, newID int64) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.Cards {
+		if c.ChatID == oldID {
+			c.ChatID = newID
+			n++
+		}
+	}
+	if n > 0 {
+		s.saveLocked()
+	}
+	return n
+}

@@ -83,6 +83,11 @@ func (b *Bot) Handle(ctx context.Context, u Update) {
 const helpText = "Я помогаю группе выбрать время встречи.\n\nВ групповом чате напишите /meet Тема встречи, настройте варианты, а участники отметят удобное время кнопками (их ответы видите только вы)."
 
 func (b *Bot) onMessage(ctx context.Context, m *Message) {
+	if m.MigrateToChatID != 0 { // the group became a supergroup: its chat id changed, keep the cards reachable
+		n := b.State.MigrateChat(m.Chat.ID, m.MigrateToChatID)
+		slog.Info("chat migrated", "from", m.Chat.ID, "to", m.MigrateToChatID, "cards", n)
+		return
+	}
 	if m.From == nil || m.From.IsBot {
 		return
 	}

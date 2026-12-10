@@ -406,3 +406,37 @@ func TestRapidTapsBecomeOnePatch(t *testing.T) {
 		t.Fatalf("%d PATCH requests for 20 taps", ct.patches)
 	}
 }
+
+func TestChatMigrationKeepsCards(t *testing.T) {
+	s := newScene(t)
+	poll := s.publishPoll()
+	s.b.Handle(context.Background(), Update{Message: &Message{Chat: Chat{ID: chat, Type: "group"}, MigrateToChatID: -1009999}})
+	if c := s.b.State.Card(poll); c == nil || c.ChatID != -1009999 {
+		t.Fatalf("card was not moved: %+v", c)
+	}
+}
+
+func TestDSTBoundaryWindows(t *testing.T) {
+	loc, _ := time.LoadLocation("Europe/Berlin")
+	now := time.Date(2026, 3, 27, 8, 0, 0, 0, loc) // Friday; the clocks go forward on Sunday 29 March
+	w := &wizard{Preset: "f", Days: map[int]bool{1: true, 2: true, 3: true}}
+	slots := wizardSlots(w, loc, now)
+	if len(slots) != 36 {
+		t.Fatalf("%d slots, want 3 days x 12", len(slots))
+	}
+	p := PickerPoll{ID: "abcdefghijk2", Slots: slots, SlotStep: 60}
+	days := Days(p, loc)
+	if len(days) != 3 {
+		t.Fatalf("%d days", len(days))
+	}
+	for _, d := range days {
+		first, last := local(slots[d.Slots[0]], loc), local(slots[d.Slots[len(d.Slots)-1]], loc)
+		if first.Hour() != 9 || last.Hour() != 20 || len(d.Slots) != 12 {
+			t.Fatalf("%s: %s..%s, %d slots", d.Label, first, last, len(d.Slots))
+		}
+	}
+	// Saturday 09:00 is UTC+1, Monday 09:00 is UTC+2: the UTC distance is 2 days minus 1 hour
+	if d := slots[24] - slots[0]; d != 2*24*60-60 {
+		t.Fatalf("UTC distance %d min", d)
+	}
+}
