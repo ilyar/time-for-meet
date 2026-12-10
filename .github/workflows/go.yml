@@ -1,0 +1,31 @@
+name: Go
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -race ./...
+  fixtures:
+    # the Go engine must agree with the v1 TypeScript engine: regenerate the fixtures and expect no diff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun script/gen-fixtures.ts
+      - run: git diff --exit-code testdata/fixtures
+  openapi:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npx --yes @redocly/cli lint api/openapi.yaml --format=stylish --skip-rule=operation-4xx-response --skip-rule=info-license

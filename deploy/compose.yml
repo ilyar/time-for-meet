@@ -1,0 +1,10 @@
+services:
+  tfm:
+    build: { context: .., dockerfile: deploy/tfm.Dockerfile }
+    environment:
+      TFM_SECRET: ${TFM_SECRET:?set a shared secret}
+    volumes:
+      - tfm-data:/data
+    restart: unless-stopped
+volumes:
+  tfm-data:
