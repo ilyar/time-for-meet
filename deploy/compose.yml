@@ -16,6 +16,8 @@ services:
       AGENT_BOT_TOKEN: ${AGENT_BOT_TOKEN:?set the EverUniverAgent bot token}
       TFM_BOT_USERNAME: ${TFM_BOT_USERNAME:-time_for_meet_bot}
       TFM_BOT_ID: ${TFM_BOT_ID:?set the Telegram id of time_for_meet_bot}
+      APIFY_TOKEN: ${APIFY_TOKEN:-}
+      LUMA_CALENDAR: ${LUMA_CALENDAR:-}
     volumes:
       - agent-data:/data
     restart: unless-stopped

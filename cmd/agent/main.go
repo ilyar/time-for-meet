@@ -60,6 +60,12 @@ func main() {
 		client = agent.NewTFMOver(link)
 	}
 	bot := agent.NewBot(tg, client, st)
+	if tok, cal := os.Getenv("APIFY_TOKEN"), os.Getenv("LUMA_CALENDAR"); tok != "" && cal != "" {
+		bot.Luma = agent.NewApifyLuma(tok, cal)
+		slog.Info("Luma lookup enabled", "calendar", cal)
+	} else {
+		slog.Warn("APIFY_TOKEN and LUMA_CALENDAR are not set: Luma links are accepted without reading the event")
+	}
 	slog.Info("agent started", "bot", "@"+me.Username, "tfm", map[bool]string{true: "bot-to-bot @" + peerName, false: tfmURL}[viaBot])
 
 	mux := http.NewServeMux()

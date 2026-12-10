@@ -20,12 +20,14 @@ const (
 	OpConfirm = "f" // confirm finalize, arg = same as OpPick
 	OpRemind  = "n"
 	OpTZ      = "z"
+	OpCancel  = "c" // cancel the meeting
+	OpRestart = "v" // start the time picking over for the same meeting
 )
 
 const maxCallbackData = 40 // Telegram allows 64 bytes; we keep a margin
 
 var validOps = map[string]bool{OpOpen: true, OpDay: true, OpToggle: true, OpAllDay: true, OpReset: true, OpCant: true,
-	OpDone: true, OpSummary: true, OpPick: true, OpConfirm: true, OpRemind: true, OpTZ: true}
+	OpDone: true, OpSummary: true, OpPick: true, OpConfirm: true, OpRemind: true, OpTZ: true, OpCancel: true, OpRestart: true}
 
 // Callback is the decoded callback_data.
 type Callback struct {

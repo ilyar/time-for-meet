@@ -34,6 +34,8 @@ type Bot struct {
 	CardDelay time.Duration
 	// PatchDelay is how long taps are collected before one request goes to tfm (default 800 ms).
 	PatchDelay time.Duration
+	// Luma resolves the event link the organizer sends; nil accepts the link without reading it.
+	Luma EventSource
 
 	mu      sync.Mutex
 	wizards map[string]*wizard
@@ -93,6 +95,7 @@ func (b *Bot) onMessage(ctx context.Context, m *Message) {
 	}
 	cmd, arg, ok := parseCommand(m.Text)
 	if !ok {
+		b.onLumaLink(ctx, m)
 		return
 	}
 	switch cmd {
@@ -160,7 +163,7 @@ func (b *Bot) onCallback(ctx context.Context, q *CallbackQuery) {
 		b.openPicker(ctx, q, c)
 	case OpDay, OpToggle, OpAllDay, OpReset, OpCant, OpDone, OpTZ:
 		b.onPicker(ctx, q, c)
-	case OpSummary, OpPick, OpConfirm:
+	case OpSummary, OpPick, OpConfirm, OpCancel, OpRestart:
 		b.onSummary(ctx, q, c)
 	default:
 		_ = b.TG.Answer(ctx, q.ID, "", false)

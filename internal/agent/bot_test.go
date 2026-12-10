@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -103,12 +104,20 @@ func (f *fakeTG) lastAnswer() string {
 
 const chat = int64(-1001)
 
+type fakeLuma struct {
+	ev  *LumaEvent
+	err error
+}
+
+func (f *fakeLuma) Lookup(_ context.Context, link string) (*LumaEvent, error) { return f.ev, f.err }
+
 type scene struct {
-	t   *testing.T
-	b   *Bot
-	tg  *fakeTG
-	now time.Time
-	cq  int
+	luma *fakeLuma
+	t    *testing.T
+	b    *Bot
+	tg   *fakeTG
+	now  time.Time
+	cq   int
 }
 
 func newScene(t *testing.T) *scene { return newSceneOver(t, false) }
@@ -141,11 +150,17 @@ func newSceneOver(t *testing.T, viaBot bool) *scene {
 		bt.throttle.Gap = 0
 		client = NewTFMOver(bt)
 	}
+	s.luma = &fakeLuma{}
 	s.b = NewBot(s.tg, client, st)
+	s.b.Luma = s.luma
 	s.b.Now = func() time.Time { return s.now }
 	s.b.CardDelay = 0
 	s.b.PatchDelay = 20 * time.Millisecond
 	return s
+}
+
+func (s *scene) reply(from User, to int, text string) {
+	s.b.Handle(context.Background(), Update{Message: &Message{MessageID: 2, From: &from, Chat: Chat{ID: chat, Type: "supergroup"}, Text: text, ReplyToMessage: &Message{MessageID: to}}})
 }
 
 func (s *scene) text(from User, text string) {
@@ -198,6 +213,28 @@ var (
 	bob = User{ID: 2, FirstName: "Bob"}
 	cy  = User{ID: 3, FirstName: "Cy"}
 )
+
+// publishPollAgain publishes one more poll for Ann in the same scene and returns its id.
+func (s *scene) publishPollAgain() string {
+	known := map[string]bool{}
+	for id := range s.b.State.Cards {
+		known[id] = true
+	}
+	s.tg.sent = nil
+	s.text(ann, "/meet Второй")
+	start := findBtn(s.tg.sent[0].Keyboard, "Настроить")
+	s.tap(ann, start, 0)
+	w := s.lastEphID()
+	s.tap(ann, wcb("y", strings.Split(start, "|")[2], "1"), w)
+	s.tap(ann, findBtn(s.tg.e(w).KB, "Опубликовать"), w)
+	for id := range s.b.State.Cards {
+		if !known[id] {
+			return id
+		}
+	}
+	s.t.Fatal("second poll was not published")
+	return ""
+}
 
 // publishPoll runs /meet and the wizard for Ann; returns the poll id.
 func (s *scene) publishPoll(extra ...string) string {
@@ -305,10 +342,27 @@ func runFullScenario(t *testing.T, s *scene) {
 		t.Fatalf("confirm: %q", s.tg.e(sm).Text)
 	}
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "Назначить"), sm)
-	if txt := s.tg.msg(card.MessageID).Text; !strings.Contains(txt, "Встреча назначена") || s.tg.msg(card.MessageID).KB != nil {
-		t.Fatalf("card after finalize: %q", txt)
+	if !strings.Contains(s.tg.e(sm).Text, "Создайте событие в Luma") {
+		t.Fatalf("no Luma instructions: %q", s.tg.e(sm).Text)
 	}
-	if len(s.tg.docs) != 1 || !strings.Contains(s.tg.docs[0], "BEGIN:VEVENT") || !strings.Contains(s.tg.docs[0], "DTSTART:") {
+	waitFor(t, "awaiting card", func() bool {
+		return strings.Contains(s.tg.msg(card.MessageID).Text, "создаёт событие в Luma")
+	})
+	// a stranger's link and an unrelated message change nothing
+	s.text(bob, "https://luma.com/k3nk5232")
+	s.text(ann, "всем привет")
+	if strings.Contains(s.tg.msg(card.MessageID).Text, "назначена") || len(s.tg.docs) != 0 {
+		t.Fatal("finalized without the organizer's link")
+	}
+	// the organizer sends the link as a reply to the card
+	s.luma.ev = &LumaEvent{URL: "https://luma.com/k3nk5232", Title: "Синк", Location: "Google Meet"}
+	s.reply(ann, card.MessageID, "вот событие https://luma.com/k3nk5232")
+	waitFor(t, "final card", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "luma.com/k3nk5232") })
+	final := s.tg.msg(card.MessageID).Text
+	if !strings.Contains(final, "Google Meet") || strings.Contains(final, "⚠") || s.tg.msg(card.MessageID).KB != nil {
+		t.Fatalf("card after finalize: %q", final)
+	}
+	if len(s.tg.docs) != 1 || !strings.Contains(s.tg.docs[0], "BEGIN:VEVENT") || !strings.Contains(s.tg.docs[0], "luma.com/k3nk5232") {
 		t.Fatalf("ics: %v", s.tg.docs)
 	}
 	// answers after finalization are refused
@@ -438,5 +492,59 @@ func TestDSTBoundaryWindows(t *testing.T) {
 	// Saturday 09:00 is UTC+1, Monday 09:00 is UTC+2: the UTC distance is 2 days minus 1 hour
 	if d := slots[24] - slots[0]; d != 2*24*60-60 {
 		t.Fatalf("UTC distance %d min", d)
+	}
+}
+
+func TestLumaFailureCancelAndRestart(t *testing.T) {
+	s := newScene(t)
+	poll := s.publishPoll()
+	card := s.b.State.Card(poll)
+	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
+	pb := s.lastEphID()
+	s.tap(bob, findBtn(s.tg.e(pb).KB, "✕ 10:00"), pb)
+	s.tap(bob, findBtn(s.tg.e(pb).KB, "Готово"), pb)
+	s.tap(ann, Callback{poll, OpSummary, ""}.Encode(), 0)
+	sm := s.lastEphID()
+	s.tap(ann, findBtn(s.tg.e(sm).KB, "1"), sm)
+	s.tap(ann, findBtn(s.tg.e(sm).KB, "Назначить"), sm)
+
+	// Luma cannot read the link: the organizer is told, the meeting keeps waiting
+	s.luma.err = errors.New("no such event")
+	before := len(s.tg.sent)
+	s.reply(ann, card.MessageID, "https://luma.com/zzzzzz")
+	if len(s.tg.sent) != before+1 || !strings.Contains(s.tg.sent[before].Text, "Не получилось") || !s.b.State.Card(poll).Awaiting {
+		t.Fatalf("lookup failure handling: %+v", s.tg.sent[before:])
+	}
+	// restart: the old poll closes, a new wizard opens for the same title
+	s.tap(ann, findBtn(s.tg.e(sm).KB, "заново"), sm)
+	waitFor(t, "old card marked", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "заново") })
+	w := s.lastEphID()
+	if !strings.Contains(s.tg.e(w).Text, "Синк команды") || findBtn(s.tg.e(w).KB, "Опубликовать") == "" {
+		t.Fatalf("new wizard: %q", s.tg.e(w).Text)
+	}
+	if _, err := s.b.TFM.GetPoll(context.Background(), 1, poll); err != nil {
+		t.Fatal(err)
+	}
+	// cancel on a second meeting
+	poll2 := s.publishPollAgain()
+	s.tap(ann, Callback{poll2, OpSummary, ""}.Encode(), 0)
+	s.tap(ann, Callback{poll2, OpCancel, ""}.Encode(), 0)
+	c2 := s.b.State.Card(poll2)
+	waitFor(t, "cancelled card", func() bool { return strings.Contains(s.tg.msg(c2.MessageID).Text, "отменена") })
+}
+
+func TestApifyParsing(t *testing.T) {
+	raw := []byte(`[{"api_id":"evt-1","event_page_url":"https://luma.com/other","event":{"name":"Другое"}},
+	 {"api_id":"evt-2","event_page_url":"https://luma.com/k3nk5232","start_at":"2026-12-15T10:00:00.000Z",
+	  "event":{"name":"Что может Harness","start_at":"2026-12-15T10:00:00.000Z","end_at":"2026-12-15T11:00:00.000Z","timezone":"Europe/Berlin","geo_address_info":{"full_address":"Berlin"}}}]`)
+	ev, err := parseApifyItems(raw, "k3nk5232")
+	if err != nil || ev.Title != "Что может Harness" || ev.Location != "Berlin" || ev.Start.Hour() != 10 || ev.TZ != "Europe/Berlin" {
+		t.Fatalf("%v %+v", err, ev)
+	}
+	if _, err := parseApifyItems(raw, "nope"); err == nil {
+		t.Fatal("found a missing event")
+	}
+	if l, slug, ok := FindLumaLink("смотри https://luma.com/k3nk5232?x=1 тут"); !ok || slug != "k3nk5232" || !strings.HasPrefix(l, "https://luma.com/") {
+		t.Fatalf("%q %q %v", l, slug, ok)
 	}
 }

@@ -17,6 +17,11 @@ type Card struct {
 	OrganizerID int64  `json:"organizer_id"`
 	Title       string `json:"title"`
 	Notified    bool   `json:"notified"` // the deadline message was posted
+	// Awaiting is set after the organizer picked a time: the Luma event link is expected next.
+	Awaiting   bool  `json:"awaiting"`
+	Superseded bool  `json:"superseded"` // the time picking was restarted with a new card
+	PropStart  int64 `json:"prop_start"`
+	PropDur    int64 `json:"prop_dur"`
 }
 
 // UserPrefs is what the agent remembers about a Telegram user.
@@ -154,4 +159,22 @@ func (s *State) MigrateChat(oldID, newID int64) int {
 		s.saveLocked()
 	}
 	return n
+}
+
+// AwaitingFor returns the card in chat that waits for a Luma link from the organizer.
+func (s *State) AwaitingFor(chat, organizer int64, replyTo int) *Card {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found *Card
+	for _, c := range s.Cards {
+		if c.Awaiting && c.ChatID == chat && c.OrganizerID == organizer {
+			if replyTo != 0 && c.MessageID == replyTo {
+				cp := *c
+				return &cp
+			}
+			cp := *c
+			found = &cp
+		}
+	}
+	return found
 }

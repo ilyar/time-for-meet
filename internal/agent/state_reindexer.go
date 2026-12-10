@@ -15,6 +15,10 @@ type cardRec struct {
 	OrganizerID int64  `json:"organizer_id" reindex:"organizer_id"`
 	Title       string `json:"title"`
 	Notified    bool   `json:"notified"`
+	Awaiting    bool   `json:"awaiting"`
+	Superseded  bool   `json:"superseded"`
+	PropStart   int64  `json:"prop_start"`
+	PropDur     int64  `json:"prop_dur"`
 }
 
 type userRec struct {
@@ -46,7 +50,7 @@ func (r *ReindexState) Load() (map[string]*Card, map[int64]UserPrefs, error) {
 	it := r.db.Query("cards").Exec()
 	for it.Next() {
 		c := it.Object().(*cardRec)
-		cards[c.PollID] = &Card{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified}
+		cards[c.PollID] = &Card{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur}
 	}
 	if err := it.Error(); err != nil {
 		it.Close()
@@ -63,7 +67,7 @@ func (r *ReindexState) Load() (map[string]*Card, map[int64]UserPrefs, error) {
 }
 
 func (r *ReindexState) PutCard(c *Card) error {
-	return r.db.Upsert("cards", &cardRec{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified})
+	return r.db.Upsert("cards", &cardRec{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur})
 }
 
 func (r *ReindexState) PutUser(id int64, p UserPrefs) error {

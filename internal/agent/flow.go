@@ -93,6 +93,7 @@ func (b *Bot) touchCard(poll string) {
 }
 
 func (b *Bot) refreshCard(ctx context.Context, poll string) {
+	defer b.lock("card:" + poll)() // fetch and edit as one step, so a slow refresh cannot overwrite a newer one
 	card := b.State.Card(poll)
 	if card == nil {
 		return
@@ -103,10 +104,20 @@ func (b *Bot) refreshCard(ctx context.Context, poll string) {
 		return
 	}
 	var kb Keyboard
-	if v.State == tfm.StateOpen {
+	text := b.cardText(v.Poll, v.RespondedN)
+	switch {
+	case card.Superseded:
+		text = "🔁 " + card.Title + "\n\nОрганизатор запустил выбор времени заново, новая карточка ниже."
+	case v.State == tfm.StateOpen && card.Awaiting:
+		loc, _ := time.LoadLocation(v.TZ)
+		if loc == nil {
+			loc = time.UTC
+		}
+		text = fmt.Sprintf("⏳ %s\n\nВремя выбрано: %s (%s). Организатор создаёт событие в Luma, итог появится здесь.", v.Title, fmtRange(card.PropStart, card.PropDur, loc), v.TZ)
+	case v.State == tfm.StateOpen:
 		kb = cardKeyboard(poll)
 	}
-	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, b.cardText(v.Poll, v.RespondedN), kb); err != nil && !isNotModified(err) {
+	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, kb); err != nil && !isNotModified(err) {
 		slog.Warn("refresh card: edit", "err", err)
 	}
 }
@@ -394,54 +405,172 @@ func (b *Bot) onSummary(ctx context.Context, q *CallbackQuery, c Callback) {
 		kb := Keyboard{{{"Назначить", Callback{c.Poll, OpConfirm, c.Arg}.Encode()}, {"Назад", Callback{c.Poll, OpSummary, ""}.Encode()}}}
 		b.sendOrEdit(ctx, q, fmt.Sprintf("Назначить встречу «%s» на %s (%s)?\n\nВ группе появится сообщение, участникам уйдёт файл календаря.", v.Title, fmtRange(start, dur, loc), v.TZ), kb)
 	case OpConfirm:
-		b.finalize(ctx, q, c)
+		b.propose(ctx, q, c)
+	case OpCancel:
+		b.cancelMeeting(ctx, q, c)
+	case OpRestart:
+		b.restartMeeting(ctx, q, c)
 	}
 }
 
-func (b *Bot) finalize(ctx context.Context, q *CallbackQuery, c Callback) {
+// doFinalize fixes the time in tfm. A revision conflict is retried once with the fresh revision.
+func (b *Bot) doFinalize(ctx context.Context, user int64, poll string, start, dur int64) (*tfm.FinalizeResult, error) {
+	cs, err := b.TFM.Candidates(ctx, user, poll, 20)
+	if err != nil {
+		return nil, err
+	}
+	res, err := b.TFM.Finalize(ctx, user, poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs.Rev})
+	if IsCode(err, "rev_conflict") {
+		if cs2, e2 := b.TFM.Candidates(ctx, user, poll, 20); e2 == nil {
+			res, err = b.TFM.Finalize(ctx, user, poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs2.Rev})
+		}
+	}
+	return res, err
+}
+
+// propose records the time the organizer picked and asks for the Luma event link.
+func (b *Bot) propose(ctx context.Context, q *CallbackQuery, c Callback) {
 	start, dur, ok := parseCandArg(c.Arg)
 	if !ok {
 		_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
 		return
 	}
-	defer b.lock("fin:" + c.Poll)()
-	cs, err := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 20)
-	if err != nil {
+	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
+	if err != nil || v.Role != "organizer" {
+		_ = b.TG.Answer(ctx, q.ID, "Назначать время может только организатор", true)
+		return
+	}
+	card := b.State.Card(c.Poll)
+	if card == nil {
+		_ = b.TG.Answer(ctx, q.ID, "Карточка встречи не найдена", true)
+		return
+	}
+	card.Awaiting, card.PropStart, card.PropDur = true, start, dur
+	b.State.PutCard(card)
+	b.touchCard(c.Poll)
+	loc, _ := time.LoadLocation(v.TZ)
+	if loc == nil {
+		loc = time.UTC
+	}
+	kb := Keyboard{
+		{{"Выбрать время заново", Callback{c.Poll, OpRestart, ""}.Encode()}},
+		{{"Отменить встречу", Callback{c.Poll, OpCancel, ""}.Encode()}, {"К вариантам", Callback{c.Poll, OpSummary, ""}.Encode()}},
+	}
+	b.sendOrEdit(ctx, q, fmt.Sprintf("Выбрано время: %s (%s).\n\nСоздайте событие в Luma на это время и пришлите ссылку (https://luma.com/…) в группу ответом на карточку встречи. После этого я зафиксирую время и опубликую итог.\n\nЕсли события не будет, отмените встречу или запустите выбор времени заново.", fmtRange(start, dur, loc), v.TZ), kb)
+}
+
+func (b *Bot) cancelMeeting(ctx context.Context, q *CallbackQuery, c Callback) {
+	if _, err := b.TFM.Cancel(ctx, q.From.ID, c.Poll); err != nil {
 		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
 		return
 	}
-	res, err := b.TFM.Finalize(ctx, q.From.ID, c.Poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs.Rev})
-	if IsCode(err, "rev_conflict") { // one retry with the fresh revision: the chosen time is checked on the server
-		if cs2, e2 := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 20); e2 == nil {
-			res, err = b.TFM.Finalize(ctx, q.From.ID, c.Poll, tfm.FinalizeInput{Start: start, Dur: dur, ExpectRev: cs2.Rev})
-		}
+	if card := b.State.Card(c.Poll); card != nil {
+		card.Awaiting = false
+		b.State.PutCard(card)
 	}
-	if err != nil {
-		if IsCode(err, "rev_conflict") || IsCode(err, "slot_not_offered") {
-			b.showSummary(ctx, q, Callback{Poll: c.Poll, Op: OpSummary}, "Данные изменились, проверьте варианты ещё раз.")
-			return
-		}
+	b.touchCard(c.Poll)
+	b.sendOrEdit(ctx, q, "Встреча отменена.", nil)
+}
+
+// restartMeeting closes the old poll and opens the wizard again for the same meeting.
+func (b *Bot) restartMeeting(ctx context.Context, q *CallbackQuery, c Callback) {
+	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
+	if err != nil || v.Role != "organizer" {
+		_ = b.TG.Answer(ctx, q.ID, "Перезапустить может только организатор", true)
+		return
+	}
+	card := b.State.Card(c.Poll)
+	if card == nil {
+		_ = b.TG.Answer(ctx, q.ID, "Карточка встречи не найдена", true)
+		return
+	}
+	if _, err := b.TFM.Cancel(ctx, q.From.ID, c.Poll); err != nil {
 		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
 		return
+	}
+	card.Awaiting, card.Superseded = false, true
+	b.State.PutCard(card)
+	b.refreshCard(ctx, c.Poll)
+	w := &wizard{ID: randID(4), Organizer: q.From.ID, Name: q.From.DisplayName(), ChatID: card.ChatID, ThreadID: card.ThreadID,
+		Title: card.Title, Dur: v.Dmin * 15, Preset: "f", Days: map[int]bool{}, TZ: v.TZ}
+	b.mu.Lock()
+	b.wizards[w.ID] = w
+	b.mu.Unlock()
+	loc, _ := time.LoadLocation(w.TZ)
+	if loc == nil {
+		loc = time.UTC
+	}
+	s, err := b.TG.Send(ctx, SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: w.text(loc, b.Now()), Keyboard: w.keyboard(loc, b.Now()),
+		Ephemeral: &Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
+	if err != nil {
+		slog.Error("restart wizard", "err", err)
+		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть настройку, напишите /meet заново", true)
+		return
+	}
+	w.EphID = s.EphemeralMessageID
+	_ = b.TG.Answer(ctx, q.ID, "", false)
+}
+
+// onLumaLink handles the organizer's message with the Luma event link: fixes the time and posts the result.
+func (b *Bot) onLumaLink(ctx context.Context, m *Message) bool {
+	link, _, ok := FindLumaLink(m.Text)
+	if !ok || m.From == nil {
+		return false
+	}
+	reply := 0
+	if m.ReplyToMessage != nil {
+		reply = m.ReplyToMessage.MessageID
+	}
+	card := b.State.AwaitingFor(m.Chat.ID, m.From.ID, reply)
+	if card == nil {
+		return false
+	}
+	defer b.lock("fin:" + card.PollID)()
+	ev := &LumaEvent{URL: link}
+	if b.Luma != nil {
+		e, err := b.Luma.Lookup(ctx, link)
+		if err != nil {
+			slog.Warn("luma lookup", "err", err)
+			b.reply(ctx, m, "Не получилось получить событие по этой ссылке ("+err.Error()+"). Проверьте ссылку и пришлите ещё раз.")
+			return true
+		}
+		ev = e
+	}
+	res, err := b.doFinalize(ctx, card.OrganizerID, card.PollID, card.PropStart, card.PropDur)
+	if err != nil {
+		b.reply(ctx, m, "Не удалось зафиксировать время: "+tfmMessage(err)+".")
+		return true
 	}
 	p := res.Poll
 	loc, _ := time.LoadLocation(p.TZ)
 	if loc == nil {
 		loc = time.UTC
 	}
-	_ = b.TG.Answer(ctx, q.ID, "Встреча назначена", false)
-	if card := b.State.Card(c.Poll); card != nil {
-		if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, b.cardText(p, 0), nil); err != nil && !isNotModified(err) {
-			slog.Warn("finalize: edit card", "err", err)
-		}
-		ics := ICS(p.ID, p.Title, p.Agenda, p.Final.Start, p.Final.Dur, b.Now())
-		if err := b.TG.SendDocument(ctx, card.ChatID, card.ThreadID, "meeting.ics", fmt.Sprintf("📅 %s — %s (%s). Откройте файл, чтобы добавить в календарь.", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ), ics); err != nil {
-			slog.Warn("finalize: send ics", "err", err)
-		}
+	card.Awaiting = false
+	b.State.PutCard(card)
+	text := fmt.Sprintf("✅ %s\n\n🕒 %s (%s)", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ)
+	if ev.Location != "" {
+		text += "\n📍 " + ev.Location
 	}
-	if q.Message != nil && q.Message.EphemeralMessageID != 0 {
-		_ = b.TG.EditEphemeralText(ctx, q.Message.Chat.ID, q.From.ID, q.Message.EphemeralMessageID, "✅ Встреча назначена: "+fmtRange(p.Final.Start, p.Final.Dur, loc), nil)
+	text += "\n🔗 " + ev.URL
+	if !ev.Start.IsZero() && ev.Start.Unix()/60 != p.Final.Start {
+		text += "\n\n⚠ В Luma время начала другое: " + fmtRange(ev.Start.Unix()/60, p.Final.Dur, loc) + ". Проверьте событие."
 	}
+	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, nil); err != nil && !isNotModified(err) {
+		slog.Warn("final: edit card", "err", err)
+	}
+	desc := p.Agenda
+	if desc != "" {
+		desc += "\n"
+	}
+	ics := ICS(p.ID, p.Title, desc+ev.URL, p.Final.Start, p.Final.Dur, b.Now())
+	if _, err := b.TG.Send(ctx, SendParams{ChatID: card.ChatID, ThreadID: card.ThreadID, ReplyTo: card.MessageID, Text: text}); err != nil {
+		slog.Warn("final: post", "err", err)
+	}
+	if err := b.TG.SendDocument(ctx, card.ChatID, card.ThreadID, "meeting.ics", "Файл для календаря", ics); err != nil {
+		slog.Warn("final: ics", "err", err)
+	}
+	return true
 }
 
 // RunScheduler closes polls at their deadline: it edits the card and posts a regular group message,
