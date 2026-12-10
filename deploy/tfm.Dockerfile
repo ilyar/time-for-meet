@@ -16,14 +16,15 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 RUN CGO_ENABLED=1 CGO_LDFLAGS="$(tr -d '"' < /out/ldflags)" \
-    go build -tags reindexer -trimpath -ldflags '-linkmode external -extldflags "-static" -s -w' -o /tfm ./cmd/tfm
+    go build -tags reindexer -trimpath -ldflags '-linkmode external -extldflags "-static" -s -w' -o /tfm ./cmd/tfm \
+ && mkdir /data
 
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /zoneinfo.zip
 ENV ZONEINFO=/zoneinfo.zip TFM_DB=builtin:///data/tfm TFM_ADDR=:8080
 COPY --from=build /tfm /tfm
-USER 10001:10001
+RUN_PLACEHOLDER 10001:10001
 VOLUME /data
 HEALTHCHECK --interval=30s --timeout=5s CMD ["/tfm", "healthcheck"]
 ENTRYPOINT ["/tfm"]
