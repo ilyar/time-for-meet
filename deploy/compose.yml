@@ -1,10 +1,23 @@
+# VPS deployment. Copy this file and .env.example (as .env) to the server, then: docker compose up -d
 services:
   tfm:
-    build: { context: .., dockerfile: deploy/tfm.Dockerfile }
+    image: ghcr.io/ilyar/time-for-meet/tfm:${IMAGE_TAG:-main}
     environment:
       TFM_SECRET: ${TFM_SECRET:?set a shared secret}
     volumes:
       - tfm-data:/data
     restart: unless-stopped
+    # no published ports: only agent reaches tfm over the compose network
+  agent:
+    image: ghcr.io/ilyar/time-for-meet/agent:${IMAGE_TAG:-main}
+    depends_on: [tfm]
+    environment:
+      AGENT_BOT_TOKEN: ${AGENT_BOT_TOKEN:?set the EverUniverAgent bot token}
+      TFM_SECRET: ${TFM_SECRET}
+      TFM_URL: http://tfm:8080
+    volumes:
+      - agent-data:/data
+    restart: unless-stopped
 volumes:
   tfm-data:
+  agent-data:
