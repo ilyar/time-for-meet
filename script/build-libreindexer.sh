@@ -5,6 +5,7 @@ set -eu
 SRC=${1:?reindexer source dir (the Go module dir or a checkout)}
 OUT=${2:?output dir}
 mkdir -p "$OUT/build" "$OUT/stubs"
+mkdir -p "$OUT/build/include" # the engine includes "../_cmrc/..." through -I<build>/include, so the directory must exist
 cd "$OUT/build"
 cmake "$SRC/cpp_src" -DCMAKE_BUILD_TYPE=Release -DBUILD_ANN_INDEXES=builtin \
   -DENABLE_LEVELDB=ON -DENABLE_ROCKSDB=OFF -DENABLE_TCMALLOC=OFF -DENABLE_JEMALLOC=OFF \
