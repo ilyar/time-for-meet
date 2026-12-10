@@ -9,6 +9,8 @@ cd "$OUT/build"
 cmake "$SRC/cpp_src" -DCMAKE_BUILD_TYPE=Release -DBUILD_ANN_INDEXES=builtin \
   -DENABLE_LEVELDB=ON -DENABLE_ROCKSDB=OFF -DENABLE_TCMALLOC=OFF -DENABLE_JEMALLOC=OFF \
   -DENABLE_OPENSSL=OFF -DLINK_RESOURCES=OFF -DENABLE_LIBUNWIND=OFF -DWITH_CPPTRACE=OFF
+# generated headers first: the parallel build does not order them before the objects that include them
+make -j"$(nproc)" friso_dict_resources
 make -j"$(nproc)" reindexer
 # the Go binding hardcodes these libs; the ones this build does not use are empty stubs
 for l in rocksdb omp bz2 lz4 zstd; do
