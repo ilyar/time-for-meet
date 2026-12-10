@@ -10,7 +10,7 @@ RUN git clone --depth 1 --branch ${REINDEXER_VERSION} https://github.com/restrea
 RUN sed -i 's/ -Werror//' /src/reindexer/cpp_src/CMakeLists.txt
 COPY script/build-libreindexer.sh /build-libreindexer.sh
 # the slow layer (about 10 minutes): cached while REINDEXER_VERSION does not change
-RUN /build-libreindexer.sh /src/reindexer /out | tail -1 | sed 's/^CGO_LDFLAGS=//' > /out/ldflags
+RUN mkdir -p /out && /build-libreindexer.sh /src/reindexer /out | tail -1 | sed 's/^CGO_LDFLAGS=//' > /out/ldflags
 
 FROM libreindexer AS build
 WORKDIR /app
