@@ -6,6 +6,8 @@ FROM golang:1.24-alpine AS libreindexer
 ARG REINDEXER_VERSION
 RUN apk add --no-cache build-base cmake git linux-headers snappy-dev snappy-static leveldb-dev bzip2-static lz4-static zstd-static zlib-static
 RUN git clone --depth 1 --branch ${REINDEXER_VERSION} https://github.com/restream/reindexer /src/reindexer
+# Alpine's newer GCC raises warnings that upstream's -Werror turns into errors
+RUN sed -i 's/ -Werror//' /src/reindexer/cpp_src/CMakeLists.txt
 COPY script/build-libreindexer.sh /build-libreindexer.sh
 # the slow layer (about 10 minutes): cached while REINDEXER_VERSION does not change
 RUN /build-libreindexer.sh /src/reindexer /out | tail -1 | sed 's/^CGO_LDFLAGS=//' > /out/ldflags
