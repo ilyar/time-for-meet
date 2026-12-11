@@ -36,14 +36,13 @@ type Feature struct {
 
 	mu      sync.Mutex
 	wizards map[string]*wizard
-	pickers map[string]*picker // key: poll|user
 	locks   map[string]*sync.Mutex
 	edits   map[string]*cardEdit
 }
 
 func New(tg telegram.API, c *client.Client, st *State) *Feature {
 	return &Feature{TG: tg, TFM: c, State: st, Now: time.Now, CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
-		wizards: map[string]*wizard{}, pickers: map[string]*picker{}, locks: map[string]*sync.Mutex{}, edits: map[string]*cardEdit{}}
+		wizards: map[string]*wizard{}, locks: map[string]*sync.Mutex{}, edits: map[string]*cardEdit{}}
 }
 
 func randID(n int) string {
@@ -165,10 +164,6 @@ func (b *Feature) onCallback(ctx context.Context, q *telegram.CallbackQuery) boo
 		return false // not a callback of this feature
 	}
 	switch c.Op {
-	case OpOpen:
-		b.openPicker(ctx, q, c)
-	case OpDay, OpToggle, OpAllDay, OpReset, OpCant, OpDone:
-		b.onPicker(ctx, q, c)
 	case OpSummary, OpPick, OpConfirm, OpCancel, OpRestart:
 		b.onSummary(ctx, q, c)
 	default:

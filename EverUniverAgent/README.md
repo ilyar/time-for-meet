@@ -11,7 +11,7 @@ The scheduling logic and its storage live in time_for_meet_bot, this bot only ta
 ## Summary
 
 - the bot reaches time_for_meet_bot by private messages between the two bots (bot-to-bot), no shared network or secret is needed
-- the participants mark time in an ephemeral message that only they see, or in the Mini App calendar that opens from the card
+- the participants mark time only in the Mini App calendar that opens from the card, their time zone comes from the device
 - the bot never asks for a time zone: the Mini App page reads it from the device and the bot remembers it
 - texts follow the interface language of the Telegram profile: English by default and as the fallback, Russian and Ukrainian are translated
 - the card in the group updates after the answers, the organizer sees the best times, picks one and replies to the card with the event link
@@ -25,7 +25,7 @@ The scheduling logic and its storage live in time_for_meet_bot, this bot only ta
 | `cmd/agent` | the executable, wires the parts together |
 | `internal/app` | shell of the bot: routing of updates to features, `/help`, HTTP routes, background work |
 | `internal/i18n` | language choice and locale catalogs, every component embeds its own `locales` folder |
-| `internal/telegram` | Bot API client, update types, keyboards, ephemeral messages |
+| `internal/telegram` | Bot API client, update types, keyboards |
 | `internal/features/meet` | the `/meet` feature |
 
 ## Adding a feature

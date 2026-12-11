@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -261,6 +262,18 @@ func (s *scene) publishPoll(extra ...string) string {
 	return s.createMeeting("Синк команды", "2026-12-15", "2026-12-16")
 }
 
+// mark saves the answers of a user through the Mini App: marks maps a slot index to "yes" or "maybe"
+func (s *scene) mark(user telegram.User, poll string, marks map[int]string) (int, map[string]any) {
+	_, v := s.miniCall(poll, "/app/api/poll", user, "")
+	slots := v["slots"].([]any)
+	set := map[string]string{}
+	for i, m := range marks {
+		set[strconv.FormatInt(int64(slots[i].(float64)), 10)] = m
+	}
+	body, _ := json.Marshal(map[string]any{"marks": set, "tz": "Europe/Berlin"})
+	return s.miniCall(poll, "/app/api/save", user, string(body))
+}
+
 func TestFullScenario(t *testing.T) { runFullScenario(t, newScene(t)) }
 
 func TestFullScenarioOverBotLink(t *testing.T) { runFullScenario(t, newSceneOver(t, true)) }
@@ -272,35 +285,15 @@ func runFullScenario(t *testing.T, s *scene) {
 		t.Fatalf("card: %q", txt)
 	}
 
-	// Bob picks two hours on day 1; the card counter follows
-	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
-	pb := s.lastEphID()
-	kb := s.tg.e(pb).KB
-	if kb.Count() > 40 {
-		t.Fatalf("%d buttons", kb.Count())
-	}
-	t10 := findBtn(kb, "✕ 10:00")
-	t11 := findBtn(kb, "✕ 11:00")
-	s.tap(bob, t10, pb)
-	s.tap(bob, t11, pb)
-	s.tap(bob, t11, pb) // yes -> maybe
-	if findBtn(s.tg.e(pb).KB, "✅ 10:00") == "" || findBtn(s.tg.e(pb).KB, "❓ 11:00") == "" {
-		t.Fatalf("marks are not shown: %+v", s.tg.e(pb).KB[1])
+	// Bob marks two hours in the Mini App; the card counter follows
+	if code, out := s.mark(bob, poll, map[int]string{0: "yes", 1: "maybe"}); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
 	}
 	waitFor(t, "card counter", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "Ответили: 1") })
 
-	// Cy: all day, then reset, then "can't attend"
-	s.tap(cy, Callback{poll, OpOpen, ""}.Encode(), 0)
-	pc := s.lastEphID()
-	s.tap(cy, findBtn(s.tg.e(pc).KB, "Весь день"), pc)
-	if findBtn(s.tg.e(pc).KB, "✅ 10:00") == "" || findBtn(s.tg.e(pc).KB, "✕") != "" && strings.Count(s.tg.e(pc).KB[1][0].Text, "✕") > 0 {
-		t.Fatalf("all day failed: %+v", s.tg.e(pc).KB[1])
-	}
-	s.tap(cy, findBtn(s.tg.e(pc).KB, "Сбросить"), pc)
-	s.tap(cy, findBtn(s.tg.e(pc).KB, "Не смогу"), pc)
-	s.tap(cy, findBtn(s.tg.e(pc).KB, "Готово"), pc)
-	if !strings.Contains(s.tg.e(pc).Text, "ответ сохранён") {
-		t.Fatalf("done text: %q", s.tg.e(pc).Text)
+	// Cy cannot attend: an answer without marks still counts
+	if code, out := s.mark(cy, poll, nil); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
 	}
 	waitFor(t, "two answers", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "Ответили: 2") })
 
@@ -344,8 +337,9 @@ func runFullScenario(t *testing.T, s *scene) {
 		t.Fatalf("ics: %v", s.tg.docs)
 	}
 	// answers after finalization are refused
-	s.tap(bob, t10, pb)
-	waitFor(t, "closed warning on the picker", func() bool { return strings.Contains(s.tg.e(pb).Text, "закрыт") })
+	if code, _ := s.mark(bob, poll, map[int]string{0: "yes"}); code == 200 {
+		t.Fatal("an answer after finalization was accepted")
+	}
 }
 
 func TestDeadlineMessage(t *testing.T) {
@@ -361,16 +355,13 @@ func TestDeadlineMessage(t *testing.T) {
 	if len(s.tg.sent) != before+1 {
 		t.Fatal("deadline message was posted twice")
 	}
-	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
-	if !strings.Contains(s.tg.lastAnswer(), "вышло") {
-		t.Fatalf("late open: %q", s.tg.lastAnswer())
-	}
+	_ = poll // late answers are refused by the service itself, see its deadline tests
 }
 
 func TestStaleAndForeignCallbacks(t *testing.T) {
 	s := newScene(t)
 	s.tap(bob, "garbage", 0)
-	s.tap(bob, "abcdefghijk2|o", 0) // a poll that does not exist
+	s.tap(bob, "abcdefghijk2|s", 0) // a poll that does not exist
 	if !strings.Contains(s.tg.lastAnswer(), "не найден") {
 		t.Fatalf("%q", s.tg.lastAnswer())
 	}
@@ -401,46 +392,6 @@ func TestMeetInPrivateAndICS(t *testing.T) {
 	}
 }
 
-type countingTransport struct {
-	client.Transport
-	mu      sync.Mutex
-	patches int
-}
-
-func (c *countingTransport) Do(ctx context.Context, user int64, method, path string, body []byte, idem string) (int, []byte, error) {
-	if method == "PATCH" {
-		c.mu.Lock()
-		c.patches++
-		c.mu.Unlock()
-	}
-	return c.Transport.Do(ctx, user, method, path, body, idem)
-}
-
-func TestRapidTapsBecomeOnePatch(t *testing.T) {
-	s := newScene(t)
-	ct := &countingTransport{Transport: s.b.TFM.T}
-	s.b.TFM.T = ct
-	s.b.PatchDelay = 300 * time.Millisecond
-	poll := s.publishPoll()
-	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
-	pb := s.lastEphID()
-	tap := findBtn(s.tg.e(pb).KB, "✕ 10:00")
-	for i := 0; i < 20; i++ { // 20 taps in a row: yes, maybe, none, ...
-		s.tap(bob, tap, pb)
-	}
-	// 20 taps = 6 full cycles + 2: the slot ends as "maybe"; the screen shows it at once
-	if findBtn(s.tg.e(pb).KB, "❓ 10:00") == "" {
-		t.Fatalf("screen is behind the taps: %+v", s.tg.e(pb).KB[1])
-	}
-	waitFor(t, "one patch", func() bool { ct.mu.Lock(); defer ct.mu.Unlock(); return ct.patches >= 1 })
-	time.Sleep(400 * time.Millisecond)
-	ct.mu.Lock()
-	defer ct.mu.Unlock()
-	if ct.patches != 1 {
-		t.Fatalf("%d PATCH requests for 20 taps", ct.patches)
-	}
-}
-
 func TestChatMigrationKeepsCards(t *testing.T) {
 	s := newScene(t)
 	poll := s.publishPoll()
@@ -458,15 +409,10 @@ func TestDSTBoundaryWindows(t *testing.T) {
 	if len(slots) != 36 {
 		t.Fatalf("%d slots, want 3 days x 12", len(slots))
 	}
-	p := PickerPoll{ID: "abcdefghijk2", Slots: slots, SlotStep: 60}
-	days := Days(p, loc)
-	if len(days) != 3 {
-		t.Fatalf("%d days", len(days))
-	}
-	for _, d := range days {
-		first, last := local(slots[d.Slots[0]], loc), local(slots[d.Slots[len(d.Slots)-1]], loc)
-		if first.Hour() != 9 || last.Hour() != 20 || len(d.Slots) != 12 {
-			t.Fatalf("%s: %s..%s, %d slots", d.Label, first, last, len(d.Slots))
+	for d := 0; d < 3; d++ {
+		first, last := local(slots[d*12], loc), local(slots[d*12+11], loc)
+		if first.Hour() != 9 || last.Hour() != 20 {
+			t.Fatalf("day %d: %s..%s", d, first, last)
 		}
 	}
 	// Saturday 09:00 is UTC+1, Monday 09:00 is UTC+2: the UTC distance is 2 days minus 1 hour
@@ -479,10 +425,9 @@ func TestLumaFailureCancelAndRestart(t *testing.T) {
 	s := newScene(t)
 	poll := s.publishPoll()
 	card := s.b.State.Card(poll)
-	s.tap(bob, Callback{poll, OpOpen, ""}.Encode(), 0)
-	pb := s.lastEphID()
-	s.tap(bob, findBtn(s.tg.e(pb).KB, "✕ 10:00"), pb)
-	s.tap(bob, findBtn(s.tg.e(pb).KB, "Готово"), pb)
+	if code, out := s.mark(bob, poll, map[int]string{0: "yes"}); code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
 	s.tap(ann, Callback{poll, OpSummary, ""}.Encode(), 0)
 	sm := s.lastEphID()
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "1"), sm)

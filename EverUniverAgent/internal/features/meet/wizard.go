@@ -130,11 +130,11 @@ func (b *Feature) createFromWizard(ctx context.Context, w *wizard, loc *time.Loc
 }
 
 func (b *Feature) cardKeyboard(lang i18n.Lang, poll string) telegram.Keyboard {
-	k := telegram.Keyboard{{{Text: tt(lang, "btn.pick"), Data: Callback{poll, OpOpen, ""}.Encode()}, {Text: tt(lang, "btn.summary"), Data: Callback{poll, OpSummary, ""}.Encode()}}}
-	if b.AppLink != "" {
+	k := telegram.Keyboard{}
+	if b.AppLink != "" { // the calendar of the Mini App is the only way to mark time
 		k = append(k, []telegram.Button{{Text: tt(lang, "btn.calendar"), Data: telegram.URLPrefix + b.AppLink + "?startapp=" + poll}})
 	}
-	return k
+	return append(k, []telegram.Button{{Text: tt(lang, "btn.summary"), Data: Callback{poll, OpSummary, ""}.Encode()}})
 }
 
 // newWizard registers the state that the Mini App picks up through the link of the setup button

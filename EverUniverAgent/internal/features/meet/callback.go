@@ -1,4 +1,4 @@
-// Package agent holds the EverUniverAgent logic: tfm client, callback data, picker keyboards
+// Package agent holds the EverUniverAgent logic: callback data of the meet feature
 package meet
 
 import (
@@ -8,13 +8,6 @@ import (
 
 // Operations encoded in callback_data: "<poll12>|<op>|<arg>"
 const (
-	OpOpen    = "o" // open the picker (card button)
-	OpDay     = "d" // select a day, arg = day index
-	OpToggle  = "t" // cycle a slot, arg = slot index in poll.slots
-	OpAllDay  = "a" // mark the day, arg = day index
-	OpReset   = "r" // clear the day, arg = day index
-	OpCant    = "x" // "can't attend": response with no marks
-	OpDone    = "k"
 	OpSummary = "s" // organizer results
 	OpPick    = "p" // choose a candidate, arg = "<start base36>.<dur>"
 	OpConfirm = "f" // confirm finalize, arg = same as OpPick
@@ -25,8 +18,7 @@ const (
 
 const maxCallbackData = 40 // Telegram allows 64 bytes; we keep a margin
 
-var validOps = map[string]bool{OpOpen: true, OpDay: true, OpToggle: true, OpAllDay: true, OpReset: true, OpCant: true,
-	OpDone: true, OpSummary: true, OpPick: true, OpConfirm: true, OpRemind: true, OpCancel: true, OpRestart: true}
+var validOps = map[string]bool{OpSummary: true, OpPick: true, OpConfirm: true, OpRemind: true, OpCancel: true, OpRestart: true}
 
 // Callback is the decoded callback_data
 type Callback struct {

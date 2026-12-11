@@ -55,8 +55,8 @@ func TestCommandAnswersInTheLanguageOfTheUser(t *testing.T) {
 	}
 }
 
-// the group card speaks the language of the organizer, a participant's private screens speak their own
-func TestCardUsesOrganizerLanguageAndPickerTheUserOne(t *testing.T) {
+// the group card speaks the language of the organizer, a participant sees their own zone in the Mini App
+func TestCardUsesOrganizerLanguageAndTheMiniAppTheUserZone(t *testing.T) {
 	s := newScene(t)
 	poll := s.publishPoll() // Ann writes Russian
 	card := s.b.State.Card(poll)
@@ -64,17 +64,11 @@ func TestCardUsesOrganizerLanguageAndPickerTheUserOne(t *testing.T) {
 		t.Fatalf("card: %q lang %q", s.tg.msg(card.MessageID).Text, card.Lang)
 	}
 	eve := telegram.User{ID: 7, FirstName: "Eve", LanguageCode: "uk"}
-	s.tap(eve, Callback{poll, OpOpen, ""}.Encode(), 0)
-	e := s.tg.e(s.lastEphID())
-	if !strings.Contains(e.Text, "Натискайте на час") || findBtn(e.KB, "Готово") == "" {
-		t.Fatalf("picker: %q", e.Text)
-	}
-	if !strings.Contains(e.Text, "Показано пояс організатора") {
-		t.Fatalf("the organizer zone must be labeled while the own zone is unknown: %q", e.Text)
+	if got := s.b.State.TZ(context.Background(), eve.ID); got != "" {
+		t.Fatalf("zone before the Mini App: %q", got)
 	}
 	s.b.State.SetTZ(context.Background(), eve.ID, "Asia/Tokyo") // the Mini App read the device zone
-	s.tap(eve, Callback{poll, OpOpen, ""}.Encode(), 0)
-	if e2 := s.tg.e(s.lastEphID()); !strings.Contains(e2.Text, "Asia/Tokyo") || strings.Contains(e2.Text, "Показано пояс організатора") {
-		t.Fatalf("own zone not used: %q", e2.Text)
+	if _, out := s.miniCall(poll, "/app/api/poll", eve, ""); out["tz"] != "Asia/Tokyo" {
+		t.Fatalf("own zone not used: %v", out["tz"])
 	}
 }

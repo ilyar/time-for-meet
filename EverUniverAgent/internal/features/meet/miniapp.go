@@ -331,7 +331,6 @@ func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, str
 		return nil, 409, tfmMessage(d.Lang, err)
 	}
 	slog.Info("miniapp saved", "poll", d.StartParm, "user", d.UserID, "marks", n)
-	m.Meet.dropPicker(d.StartParm, d.UserID)
 	m.Meet.touchCard(d.StartParm)
 	return map[string]any{"responded": res.RespondedN, "count": n}, 200, ""
 }
