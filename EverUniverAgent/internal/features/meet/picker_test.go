@@ -1,6 +1,7 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
 	"strings"
 	"testing"
 	"time"
@@ -23,7 +24,7 @@ func TestCallbackRoundTripAndLimits(t *testing.T) {
 }
 
 func poll(days, perDay, step int, loc *time.Location) PickerPoll {
-	p := PickerPoll{ID: "abcdefghijk2", SlotStep: step}
+	p := PickerPoll{Lang: i18n.Russian, ID: "abcdefghijk2", SlotStep: step}
 	d0 := time.Date(2026, 12, 14, 0, 0, 0, 0, loc)
 	for d := 0; d < days; d++ {
 		for h := 0; h < perDay; h++ {
@@ -83,7 +84,7 @@ func TestCycle(t *testing.T) {
 
 func TestDaysSplitByLocalDate(t *testing.T) {
 	loc, _ := time.LoadLocation("Asia/Tokyo")
-	p := PickerPoll{ID: "abcdefghijk2", Slots: []int64{time.Date(2026, 12, 14, 23, 0, 0, 0, loc).Unix() / 60, time.Date(2026, 12, 15, 0, 0, 0, 0, loc).Unix() / 60}}
+	p := PickerPoll{Lang: i18n.Russian, ID: "abcdefghijk2", Slots: []int64{time.Date(2026, 12, 14, 23, 0, 0, 0, loc).Unix() / 60, time.Date(2026, 12, 15, 0, 0, 0, 0, loc).Unix() / 60}}
 	d := Days(p, loc)
 	if len(d) != 2 || d[0].Label != "Пн 14" || d[1].Label != "Вт 15" {
 		t.Fatalf("%+v", d)

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/EverUniver/Agent/internal/telegram"
 )
 
@@ -37,8 +38,8 @@ type feature struct {
 	got                []string
 }
 
-func (f *feature) Name() string { return f.name }
-func (f *feature) Help() string { return f.help }
+func (f *feature) Name() string          { return f.name }
+func (f *feature) Help(i18n.Lang) string { return f.help }
 func (f *feature) Handle(_ context.Context, u telegram.Update) bool {
 	if u.Message != nil && strings.HasPrefix(u.Message.Text, f.prefix) {
 		f.got = append(f.got, u.Message.Text)

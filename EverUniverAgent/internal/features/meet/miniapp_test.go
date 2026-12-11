@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/EverUniver/Agent/internal/i18n"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -102,7 +103,7 @@ func TestMiniAppSaveUpdatesCard(t *testing.T) {
 func TestCardHasCalendarButton(t *testing.T) {
 	s := newScene(t)
 	s.b.AppLink = "https://t.me/EverUniverAgent/meet"
-	k := s.b.cardKeyboard("abc")
+	k := s.b.cardKeyboard(i18n.English, "abc")
 	b, _ := json.Marshal(k)
 	if !strings.Contains(string(b), `"url":"https://t.me/EverUniverAgent/meet?startapp=abc"`) {
 		t.Fatalf("%s", b)
@@ -122,5 +123,25 @@ func TestMiniAppCORS(t *testing.T) {
 		if got := w.Header().Get("Access-Control-Allow-Origin"); got != want || w.Code != 204 {
 			t.Fatalf("%s: %q %d", origin, got, w.Code)
 		}
+	}
+}
+
+// the page sends the zone of the device, the bot never asks for it
+func TestMiniAppStoresDeviceZone(t *testing.T) {
+	s := newScene(t)
+	mux := http.NewServeMux()
+	(&MiniApp{Meet: s.b, Token: "tok", MaxAge: time.Hour}).Mount(mux)
+	post := func(tz string) int {
+		r := httptest.NewRequest("POST", "/app/api/tz", strings.NewReader(`{"tz":"`+tz+`"}`))
+		r.Header.Set("Authorization", "tma "+initFor("tok", s.now, bob.ID, "Bob", "tz"))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code
+	}
+	if post("Europe/Prague") != 200 || s.b.State.TZ(bob.ID) != "Europe/Prague" {
+		t.Fatal("zone not stored")
+	}
+	if post("Not/AZone") != 400 || s.b.State.TZ(bob.ID) != "Europe/Prague" {
+		t.Fatal("a bad zone must be refused")
 	}
 }

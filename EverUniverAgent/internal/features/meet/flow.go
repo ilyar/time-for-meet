@@ -1,6 +1,7 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/EverUniver/Agent/internal/telegram"
 	"github.com/ever-guild/time_for_meet_bot/api"
 	"github.com/ever-guild/time_for_meet_bot/client"
@@ -15,14 +16,16 @@ import (
 )
 
 type picker struct {
-	ephID int64
-	poll  PickerPoll
-	title string
-	tz    string
-	pollT string // poll zone
-	dur   int
-	day   int
-	marks Marks
+	tzKnown bool
+	lang    i18n.Lang
+	ephID   int64
+	poll    PickerPoll
+	title   string
+	tz      string
+	pollT   string // poll zone
+	dur     int
+	day     int
+	marks   Marks
 
 	// taps are applied to the screen at once and sent to tfm in one PATCH after PatchDelay
 	pending map[int64]*string
@@ -33,35 +36,35 @@ type picker struct {
 
 func pkey(poll string, user int64) string { return poll + "|" + strconv.FormatInt(user, 10) }
 
-func fmtRange(start, dur int64, loc *time.Location) string {
+func fmtRange(lang i18n.Lang, start, dur int64, loc *time.Location) string {
 	s, e := local(start, loc), local(start+dur, loc)
 	if s.YearDay() == e.YearDay() {
-		return fmt.Sprintf("%s %s–%s", dayLabel(s), s.Format("15:04"), e.Format("15:04"))
+		return fmt.Sprintf("%s %s–%s", dayLabel(lang, s), s.Format("15:04"), e.Format("15:04"))
 	}
-	return fmt.Sprintf("%s %s – %s %s", dayLabel(s), s.Format("15:04"), dayLabel(e), e.Format("15:04"))
+	return fmt.Sprintf("%s %s – %s %s", dayLabel(lang, s), s.Format("15:04"), dayLabel(lang, e), e.Format("15:04"))
 }
 
-func (b *Feature) cardText(p *api.Poll, responded int) string {
+func (b *Feature) cardText(lang i18n.Lang, p *api.Poll, responded int) string {
 	loc, err := time.LoadLocation(p.TZ)
 	if err != nil {
 		loc = time.UTC
 	}
 	if p.State == api.StateFinalized && p.Final != nil {
-		return fmt.Sprintf("✅ %s\n\nВстреча назначена: %s (%s)", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ)
+		return tt(lang, "card.final", p.Title, fmtRange(lang, p.Final.Start, p.Final.Dur, loc), p.TZ)
 	}
 	if p.State == api.StateCancelled {
-		return fmt.Sprintf("🚫 %s\n\nВстреча отменена.", p.Title)
+		return tt(lang, "card.cancelled", p.Title)
 	}
-	s := fmt.Sprintf("📅 %s\n\nДлительность: %s\nПояс организатора: %s\nОтветили: %d", p.Title, durLabel(p.Dmin*15), p.TZ, responded)
+	s := tt(lang, "card.open", p.Title, durLabel(lang, p.Dmin*15), p.TZ, responded)
 	if p.Deadline > 0 {
 		dl := time.Unix(p.Deadline, 0).In(loc)
 		if b.Now().Unix() >= p.Deadline {
-			s += "\n⏰ Приём ответов закрыт"
+			s += tt(lang, "card.closed")
 		} else {
-			s += "\nОтветить до: " + dayLabel(dl) + " " + dl.Format("15:04")
+			s += tt(lang, "card.until") + dayLabel(lang, dl) + " " + dl.Format("15:04")
 		}
 	}
-	return s + "\n\nНажмите «Выбрать время», вашу отметку увидит только организатор."
+	return s + tt(lang, "card.hint")
 }
 
 // touchCard schedules one refresh of the group card, at most once per CardDelay per poll
@@ -106,18 +109,19 @@ func (b *Feature) refreshCard(ctx context.Context, poll string) {
 		return
 	}
 	var kb telegram.Keyboard
-	text := b.cardText(v.Poll, v.RespondedN)
+	lang := cardLang(card)
+	text := b.cardText(lang, v.Poll, v.RespondedN)
 	switch {
 	case card.Superseded:
-		text = "🔁 " + card.Title + "\n\nОрганизатор запустил выбор времени заново, новая карточка ниже."
+		text = tt(lang, "card.superseded", card.Title)
 	case v.State == api.StateOpen && card.Awaiting:
 		loc, _ := time.LoadLocation(v.TZ)
 		if loc == nil {
 			loc = time.UTC
 		}
-		text = fmt.Sprintf("⏳ %s\n\nВремя выбрано: %s (%s). Организатор создаёт событие в Luma, итог появится здесь.", v.Title, fmtRange(card.PropStart, card.PropDur, loc), v.TZ)
+		text = tt(lang, "card.awaiting", v.Title, fmtRange(lang, card.PropStart, card.PropDur, loc), v.TZ)
 	case v.State == api.StateOpen:
-		kb = b.cardKeyboard(poll)
+		kb = b.cardKeyboard(lang, poll)
 	}
 	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, kb); err != nil && !isNotModified(err) {
 		slog.Warn("refresh card: edit", "err", err)
@@ -127,19 +131,20 @@ func (b *Feature) refreshCard(ctx context.Context, poll string) {
 func (b *Feature) loadPicker(ctx context.Context, q *telegram.CallbackQuery, c Callback) (*picker, bool) {
 	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
 	if err != nil {
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 		return nil, false
 	}
 	if v.State != api.StateOpen {
-		_ = b.TG.Answer(ctx, q.ID, "Приём ответов закрыт", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.closed"), true)
 		return nil, false
 	}
 	if v.Deadline > 0 && b.Now().Unix() >= v.Deadline {
-		_ = b.TG.Answer(ctx, q.ID, "Время для ответов вышло", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.deadline"), true)
 		return nil, false
 	}
-	p := &picker{poll: PickerPoll{ID: v.ID, Slots: v.Slots, SlotStep: v.SlotStep}, title: v.Title, pollT: v.TZ, dur: v.Dmin * 15, marks: Marks{}}
+	p := &picker{lang: langOf(q.From), poll: PickerPoll{Lang: langOf(q.From), ID: v.ID, Slots: v.Slots, SlotStep: v.SlotStep}, title: v.Title, pollT: v.TZ, dur: v.Dmin * 15, marks: Marks{}}
 	p.tz = b.State.TZ(q.From.ID)
+	p.tzKnown = p.tz != ""
 	if p.tz == "" {
 		p.tz = v.TZ
 	}
@@ -162,8 +167,11 @@ func (p *picker) loc() *time.Location {
 }
 
 func (p *picker) text() string {
-	return fmt.Sprintf("📅 %s\nДлительность: %s. Пояс: %s\n\nНажимайте на время: ✅ подходит, ❓ если придётся, ✕ не подходит. Нужно хотя бы одно время или «Не смогу».",
-		p.title, durLabel(p.dur), p.tz)
+	s := tt(p.lang, "picker.text", p.title, durLabel(p.lang, p.dur), p.tz)
+	if !p.tzKnown { // the zone of the user is unknown, the organizer zone is shown instead
+		s += "\n" + tt(p.lang, "picker.tzorg")
+	}
+	return s
 }
 
 func (b *Feature) openPicker(ctx context.Context, q *telegram.CallbackQuery, c Callback) {
@@ -176,7 +184,7 @@ func (b *Feature) openPicker(ctx context.Context, q *telegram.CallbackQuery, c C
 		Keyboard: Picker(p.poll, p.marks, p.loc(), 0), Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
 	if err != nil {
 		slog.Error("open picker", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть выбор времени", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.openpicker"), true)
 		return
 	}
 	p.ephID = s.EphemeralMessageID
@@ -227,7 +235,7 @@ func (b *Feature) onPicker(ctx context.Context, q *telegram.CallbackQuery, c Cal
 		}
 	case OpToggle:
 		if idx < 0 || idx >= len(p.poll.Slots) {
-			_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+			_ = b.TG.Answer(ctx, q.ID, tq(q, "err.stale"), true)
 			return
 		}
 		start := p.poll.Slots[idx]
@@ -251,31 +259,21 @@ func (b *Feature) onPicker(ctx context.Context, q *telegram.CallbackQuery, c Cal
 		for start := range p.marks {
 			setMark(start, "")
 		}
-		patch, toast = true, "Записал: вы не сможете"
+		patch, toast = true, tq(q, "toast.cant")
 	case OpDone:
 		if len(p.marks) == 0 && !p.needRow {
-			_ = b.TG.Answer(ctx, q.ID, "Отметьте хотя бы одно время или нажмите «Не смогу»", true)
+			_ = b.TG.Answer(ctx, q.ID, tq(q, "toast.needmark"), true)
 			return
 		}
 		if err := b.flushLocked(ctx, c.Poll, q.From.ID, p); err != nil {
-			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+			_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 			return
 		}
-		_ = b.TG.Answer(ctx, q.ID, "Ответ сохранён", false)
-		if err := b.TG.EditEphemeralText(ctx, chat, q.From.ID, p.ephID, "✅ Спасибо, ответ сохранён. Его можно изменить, пока приём открыт: нажмите «Выбрать время» на карточке.", nil); err != nil {
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "toast.saved"), false)
+		if err := b.TG.EditEphemeralText(ctx, chat, q.From.ID, p.ephID, tq(q, "picker.thanks"), nil); err != nil {
 			slog.Warn("close picker", "err", err)
 		}
 		return
-	case OpTZ:
-		next := 0
-		for i, ct := range cities {
-			if ct.Zone == p.tz {
-				next = (i + 1) % len(cities)
-			}
-		}
-		p.tz = cities[next].Zone
-		b.State.SetTZ(q.From.ID, p.tz)
-		p.day = 0
 	}
 	if patch {
 		p.name = q.From.DisplayName()
@@ -302,18 +300,18 @@ func (b *Feature) onPicker(ctx context.Context, q *telegram.CallbackQuery, c Cal
 	}
 }
 
-func (b *Feature) candidatesText(v *api.PollView, cs *api.CandidatesResult) string {
+func (b *Feature) candidatesText(lang i18n.Lang, v *api.PollView, cs *api.CandidatesResult) string {
 	loc, _ := time.LoadLocation(v.TZ)
 	if loc == nil {
 		loc = time.UTC
 	}
 	if len(cs.Candidates) == 0 {
-		return fmt.Sprintf("📅 %s\n\nОтветили: %d. Общего времени пока нет. Подождите ответов или создайте встречу с более широкими окнами.", v.Title, v.RespondedN)
+		return tt(lang, "summary.none", v.Title, v.RespondedN)
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "📅 %s\nОтветили: %d. Лучшие варианты (пояс %s):\n", v.Title, v.RespondedN, v.TZ)
+	sb.WriteString(tt(lang, "summary.head", v.Title, v.RespondedN, v.TZ))
 	for i, c := range cs.Candidates {
-		fmt.Fprintf(&sb, "\n%d. %s – ✅ %d, ❓ %d", i+1, fmtRange(c.Start, c.Dur, loc), c.YesN, c.MaybeN)
+		fmt.Fprintf(&sb, "\n%d. %s – ✅ %d, ❓ %d", i+1, fmtRange(lang, c.Start, c.Dur, loc), c.YesN, c.MaybeN)
 		if len(c.Yes) > 0 {
 			fmt.Fprintf(&sb, "\n   ✅ %s", strings.Join(c.Yes, ", "))
 		}
@@ -344,15 +342,15 @@ func parseCandArg(s string) (start, dur int64, ok bool) {
 func (b *Feature) showSummary(ctx context.Context, q *telegram.CallbackQuery, c Callback, note string) {
 	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
 	if err != nil {
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 		return
 	}
 	cs, err := b.TFM.Candidates(ctx, q.From.ID, c.Poll, 5)
 	if err != nil {
-		_ = b.TG.Answer(ctx, q.ID, "Итоги видит организатор встречи", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.summaryorg"), true)
 		return
 	}
-	text := b.candidatesText(v, cs)
+	text := b.candidatesText(langOf(q.From), v, cs)
 	if note != "" {
 		text = note + "\n\n" + text
 	}
@@ -365,7 +363,7 @@ func (b *Feature) showSummary(ctx context.Context, q *telegram.CallbackQuery, c 
 		if len(row) > 0 {
 			kb = append(kb, row)
 		}
-		kb = append(kb, []telegram.Button{{Text: "Обновить", Data: Callback{c.Poll, OpSummary, ""}.Encode()}})
+		kb = append(kb, []telegram.Button{{Text: tq(q, "btn.refresh"), Data: Callback{c.Poll, OpSummary, ""}.Encode()}})
 	}
 	b.sendOrEdit(ctx, q, text, kb)
 }
@@ -383,7 +381,7 @@ func (b *Feature) sendOrEdit(ctx context.Context, q *telegram.CallbackQuery, tex
 		Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
 	if err != nil {
 		slog.Error("send summary", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть итоги", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.opensummary"), true)
 		return
 	}
 	_ = b.TG.Answer(ctx, q.ID, "", false)
@@ -396,20 +394,20 @@ func (b *Feature) onSummary(ctx context.Context, q *telegram.CallbackQuery, c Ca
 	case OpPick:
 		start, dur, ok := parseCandArg(c.Arg)
 		if !ok {
-			_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+			_ = b.TG.Answer(ctx, q.ID, tq(q, "err.stale"), true)
 			return
 		}
 		v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
 		if err != nil {
-			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+			_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 			return
 		}
 		loc, _ := time.LoadLocation(v.TZ)
 		if loc == nil {
 			loc = time.UTC
 		}
-		kb := telegram.Keyboard{{{Text: "Назначить", Data: Callback{c.Poll, OpConfirm, c.Arg}.Encode()}, {Text: "Назад", Data: Callback{c.Poll, OpSummary, ""}.Encode()}}}
-		b.sendOrEdit(ctx, q, fmt.Sprintf("Назначить встречу «%s» на %s (%s)?\n\nВ группе появится сообщение, участникам уйдёт файл календаря.", v.Title, fmtRange(start, dur, loc), v.TZ), kb)
+		kb := telegram.Keyboard{{{Text: tq(q, "btn.assign"), Data: Callback{c.Poll, OpConfirm, c.Arg}.Encode()}, {Text: tq(q, "btn.back"), Data: Callback{c.Poll, OpSummary, ""}.Encode()}}}
+		b.sendOrEdit(ctx, q, tq(q, "confirm.text", v.Title, fmtRange(langOf(q.From), start, dur, loc), v.TZ), kb)
 	case OpConfirm:
 		b.propose(ctx, q, c)
 	case OpCancel:
@@ -438,17 +436,17 @@ func (b *Feature) doFinalize(ctx context.Context, user int64, poll string, start
 func (b *Feature) propose(ctx context.Context, q *telegram.CallbackQuery, c Callback) {
 	start, dur, ok := parseCandArg(c.Arg)
 	if !ok {
-		_ = b.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.stale"), true)
 		return
 	}
 	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
 	if err != nil || v.Role != "organizer" {
-		_ = b.TG.Answer(ctx, q.ID, "Назначать время может только организатор", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.assignorg"), true)
 		return
 	}
 	card := b.State.Card(c.Poll)
 	if card == nil {
-		_ = b.TG.Answer(ctx, q.ID, "Карточка встречи не найдена", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.nocard"), true)
 		return
 	}
 	card.Awaiting, card.PropStart, card.PropDur = true, start, dur
@@ -459,15 +457,15 @@ func (b *Feature) propose(ctx context.Context, q *telegram.CallbackQuery, c Call
 		loc = time.UTC
 	}
 	kb := telegram.Keyboard{
-		{{Text: "Выбрать время заново", Data: Callback{c.Poll, OpRestart, ""}.Encode()}},
-		{{Text: "Отменить встречу", Data: Callback{c.Poll, OpCancel, ""}.Encode()}, {Text: "К вариантам", Data: Callback{c.Poll, OpSummary, ""}.Encode()}},
+		{{Text: tq(q, "btn.restart"), Data: Callback{c.Poll, OpRestart, ""}.Encode()}},
+		{{Text: tq(q, "btn.cancelmeet"), Data: Callback{c.Poll, OpCancel, ""}.Encode()}, {Text: tq(q, "btn.tooptions"), Data: Callback{c.Poll, OpSummary, ""}.Encode()}},
 	}
-	b.sendOrEdit(ctx, q, fmt.Sprintf("Выбрано время: %s (%s).\n\nСоздайте событие в Luma на это время и пришлите ссылку (https://luma.com/…) в группу ответом на карточку встречи. После этого я зафиксирую время и опубликую итог.\n\nЕсли события не будет, отмените встречу или запустите выбор времени заново.", fmtRange(start, dur, loc), v.TZ), kb)
+	b.sendOrEdit(ctx, q, tq(q, "luma.ask", fmtRange(langOf(q.From), start, dur, loc), v.TZ), kb)
 }
 
 func (b *Feature) cancelMeeting(ctx context.Context, q *telegram.CallbackQuery, c Callback) {
 	if _, err := b.TFM.Cancel(ctx, q.From.ID, c.Poll); err != nil {
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 		return
 	}
 	if card := b.State.Card(c.Poll); card != nil {
@@ -475,30 +473,31 @@ func (b *Feature) cancelMeeting(ctx context.Context, q *telegram.CallbackQuery, 
 		b.State.PutCard(card)
 	}
 	b.touchCard(c.Poll)
-	b.sendOrEdit(ctx, q, "Встреча отменена.", nil)
+	b.sendOrEdit(ctx, q, tq(q, "meet.cancelled"), nil)
 }
 
 // restartMeeting closes the old poll and opens the wizard again for the same meeting
 func (b *Feature) restartMeeting(ctx context.Context, q *telegram.CallbackQuery, c Callback) {
 	v, err := b.TFM.GetPoll(ctx, q.From.ID, c.Poll)
 	if err != nil || v.Role != "organizer" {
-		_ = b.TG.Answer(ctx, q.ID, "Перезапустить может только организатор", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.restartorg"), true)
 		return
 	}
 	card := b.State.Card(c.Poll)
 	if card == nil {
-		_ = b.TG.Answer(ctx, q.ID, "Карточка встречи не найдена", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.nocard"), true)
 		return
 	}
 	if _, err := b.TFM.Cancel(ctx, q.From.ID, c.Poll); err != nil {
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
+		_ = b.TG.Answer(ctx, q.ID, tfmMessage(langOf(q.From), err), true)
 		return
 	}
 	card.Awaiting, card.Superseded = false, true
 	b.State.PutCard(card)
 	b.refreshCard(ctx, c.Poll)
-	w := &wizard{ID: randID(4), Organizer: q.From.ID, Name: q.From.DisplayName(), ChatID: card.ChatID, ThreadID: card.ThreadID,
-		Title: card.Title, Dur: v.Dmin * 15, Preset: "f", Days: map[int]bool{}, TZ: v.TZ}
+	w := &wizard{Lang: langOf(q.From), ID: randID(4), Organizer: q.From.ID, Name: q.From.DisplayName(), ChatID: card.ChatID, ThreadID: card.ThreadID,
+		Title: card.Title, Dur: v.Dmin * 15, Preset: "f", Days: map[int]bool{}}
+	b.syncWizardTZ(w)
 	b.mu.Lock()
 	b.wizards[w.ID] = w
 	b.mu.Unlock()
@@ -506,11 +505,11 @@ func (b *Feature) restartMeeting(ctx context.Context, q *telegram.CallbackQuery,
 	if loc == nil {
 		loc = time.UTC
 	}
-	s, err := b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: w.text(loc, b.Now()), Keyboard: w.keyboard(loc, b.Now()),
+	s, err := b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: w.text(loc, b.Now()), Keyboard: b.wizardKeyboard(w, loc, b.Now()),
 		Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
 	if err != nil {
 		slog.Error("restart wizard", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, "Не получилось открыть настройку, напишите /meet заново", true)
+		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.opensetup"), true)
 		return
 	}
 	w.EphID = s.EphemeralMessageID
@@ -534,7 +533,7 @@ func (b *Feature) onLumaLink(ctx context.Context, m *telegram.Message) bool {
 	defer b.lock("fin:" + card.PollID)()
 	res, err := b.doFinalize(ctx, card.OrganizerID, card.PollID, card.PropStart, card.PropDur)
 	if err != nil {
-		b.reply(ctx, m, "Не удалось зафиксировать время: "+tfmMessage(err)+".")
+		b.reply(ctx, m, tm(m, "luma.fail", tfmMessage(msgLang(m), err)))
 		return true
 	}
 	p := res.Poll
@@ -544,7 +543,7 @@ func (b *Feature) onLumaLink(ctx context.Context, m *telegram.Message) bool {
 	}
 	card.Awaiting = false
 	b.State.PutCard(card)
-	text := fmt.Sprintf("✅ %s\n\n🕒 %s (%s)", p.Title, fmtRange(p.Final.Start, p.Final.Dur, loc), p.TZ)
+	text := fmt.Sprintf("✅ %s\n\n🕒 %s (%s)", p.Title, fmtRange(cardLang(card), p.Final.Start, p.Final.Dur, loc), p.TZ)
 	text += "\n🔗 " + link
 	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, nil); err != nil && !isNotModified(err) {
 		slog.Warn("final: edit card", "err", err)
@@ -557,7 +556,7 @@ func (b *Feature) onLumaLink(ctx context.Context, m *telegram.Message) bool {
 	if _, err := b.TG.Send(ctx, telegram.SendParams{ChatID: card.ChatID, ThreadID: card.ThreadID, ReplyTo: card.MessageID, Text: text}); err != nil {
 		slog.Warn("final: post", "err", err)
 	}
-	if err := b.TG.SendDocument(ctx, card.ChatID, card.ThreadID, "meeting.ics", "Файл для календаря", ics); err != nil {
+	if err := b.TG.SendDocument(ctx, card.ChatID, card.ThreadID, "meeting.ics", tt(cardLang(card), "ics.caption"), ics); err != nil {
 		slog.Warn("final: ics", "err", err)
 	}
 	return true
@@ -595,9 +594,9 @@ func (b *Feature) CheckDeadlines(ctx context.Context) {
 		card.Notified = true
 		b.State.PutCard(card)
 		b.refreshCard(ctx, p.ID)
-		kb := telegram.Keyboard{{{Text: "Итоги", Data: Callback{p.ID, OpSummary, ""}.Encode()}}}
+		kb := telegram.Keyboard{{{Text: tt(cardLang(card), "btn.summary"), Data: Callback{p.ID, OpSummary, ""}.Encode()}}}
 		if _, err := b.TG.Send(ctx, telegram.SendParams{ChatID: card.ChatID, ThreadID: card.ThreadID, ReplyTo: card.MessageID,
-			Text: fmt.Sprintf("⏰ Приём ответов по встрече «%s» закрыт. Организатор может посмотреть итоги и назначить время.", card.Title), Keyboard: kb}); err != nil {
+			Text: tt(cardLang(card), "deadline.msg", card.Title), Keyboard: kb}); err != nil {
 			slog.Warn("scheduler: notify", "err", err)
 		}
 	}
@@ -625,7 +624,7 @@ func (b *Feature) schedulePatch(poll string, user, chat int64, p *picker) {
 					}
 				}
 			}
-			_ = b.TG.EditEphemeralText(ctx, chat, user, p.ephID, "⚠ "+tfmMessage(err)+".\n\n"+p.text(), nil)
+			_ = b.TG.EditEphemeralText(ctx, chat, user, p.ephID, "⚠ "+tfmMessage(p.lang, err)+".\n\n"+p.text(), nil)
 		}
 	})
 }

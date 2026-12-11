@@ -4,21 +4,28 @@ package app
 
 import (
 	"context"
+	"embed"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/EverUniver/Agent/internal/telegram"
 )
+
+//go:embed locales/*.json
+var localeFS embed.FS
+
+var tr = i18n.MustLoad(localeFS, "locales")
 
 // Feature is one capability of the bot
 type Feature interface {
 	// Name identifies the feature in logs
 	Name() string
-	// Help is one line for the /help answer
-	Help() string
+	// Help is one line for the /help answer in the language of the user
+	Help(lang i18n.Lang) string
 	// Handle processes an update and reports whether the update belonged to the feature
 	Handle(ctx context.Context, u telegram.Update) bool
 	// Mount registers the HTTP routes of the feature, if any
@@ -55,7 +62,7 @@ func (a *App) Handle(ctx context.Context, u telegram.Update) {
 		}
 	}
 	if q := u.CallbackQuery; q != nil { // a button of a message that no feature owns any more
-		_ = a.TG.Answer(ctx, q.ID, "Кнопка устарела", true)
+		_ = a.TG.Answer(ctx, q.ID, tr.T(i18n.Pick(q.From.LanguageCode), "err.stale"), true)
 	}
 }
 
@@ -66,10 +73,11 @@ func isHelp(text string) bool {
 }
 
 func (a *App) help(ctx context.Context, m *telegram.Message) {
+	lang := i18n.Pick(m.From.LanguageCode)
 	var sb strings.Builder
-	sb.WriteString("Что я умею:\n")
+	sb.WriteString(tr.T(lang, "help.title") + "\n")
 	for _, f := range a.Features {
-		sb.WriteString("\n" + f.Help())
+		sb.WriteString("\n" + f.Help(lang))
 	}
 	if _, err := a.TG.Send(ctx, telegram.SendParams{ChatID: m.Chat.ID, ThreadID: m.ThreadID, Text: sb.String()}); err != nil {
 		slog.Error("help", "err", err)

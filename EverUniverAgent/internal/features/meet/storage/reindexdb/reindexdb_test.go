@@ -18,7 +18,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.PutCard(&meet.Card{PollID: "abcdefghijk2", ChatID: -100, MessageID: 5, OrganizerID: 1, Title: "Синк", Notified: true})
+	st.PutCard(&meet.Card{PollID: "abcdefghijk2", ChatID: -100, MessageID: 5, OrganizerID: 1, Title: "Синк", Notified: true, Lang: "uk"})
 	st.SetTZ(1, "Europe/Berlin")
 	st.SetTZ(2, "Asia/Almaty")
 	st.DeleteUser(2)
@@ -31,7 +31,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 	}
 	defer db2.Close()
 	st2, _ := meet.OpenState(db2)
-	if c := st2.Card("abcdefghijk2"); c == nil || c.ChatID != -200 || !c.Notified || c.Title != "Синк" {
+	if c := st2.Card("abcdefghijk2"); c == nil || c.ChatID != -200 || !c.Notified || c.Lang != "uk" || c.Title != "Синк" {
 		t.Fatalf("card lost: %+v", c)
 	}
 	if st2.TZ(1) != "Europe/Berlin" || st2.TZ(2) != "" {

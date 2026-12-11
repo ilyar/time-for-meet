@@ -1,6 +1,7 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/ever-guild/time_for_meet_bot/api"
 
 	"crypto/hmac"
@@ -27,6 +28,7 @@ type InitData struct {
 	UserID    int64
 	Name      string
 	StartParm string
+	Lang      i18n.Lang
 	AuthDate  time.Time
 }
 
@@ -77,17 +79,19 @@ func ValidateInitData(raw, botToken string, maxAge time.Duration, now time.Time)
 		Last     string `json:"last_name"`
 		Username string `json:"username"`
 		IsBot    bool   `json:"is_bot"`
+		Language string `json:"language_code"`
 	}
 	if json.Unmarshal([]byte(vals.Get("user")), &u) != nil || u.ID == 0 || u.IsBot {
 		return nil, errInitData
 	}
 	d.UserID = u.ID
+	d.Lang = i18n.Pick(u.Language)
 	d.Name = strings.TrimSpace(u.First + " " + u.Last)
 	if d.Name == "" {
 		d.Name = u.Username
 	}
 	if d.Name == "" {
-		d.Name = "Участник"
+		d.Name = tt(d.Lang, "app.participant")
 	}
 	return d, nil
 }
@@ -111,6 +115,7 @@ func (m *MiniApp) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /app/api/{op}", func(w http.ResponseWriter, r *http.Request) { m.cors(w, r); w.WriteHeader(204) })
 	mux.HandleFunc("POST /app/api/poll", m.api(m.getPoll))
 	mux.HandleFunc("POST /app/api/save", m.api(m.save))
+	mux.HandleFunc("POST /app/api/tz", m.api(m.setTZ))
 }
 
 func (m *MiniApp) cors(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +151,7 @@ func (m *MiniApp) api(fn apiFn) http.HandlerFunc {
 		raw := strings.TrimPrefix(r.Header.Get("Authorization"), "tma ")
 		d, err := ValidateInitData(raw, m.Token, m.MaxAge, m.Meet.Now())
 		if err != nil {
-			reply(401, map[string]string{"error": "unauthorized", "message": "Откройте календарь из Telegram заново"})
+			reply(401, map[string]string{"error": "unauthorized", "message": tt(i18n.English, "app.err.reopen")})
 			return
 		}
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
@@ -157,6 +162,21 @@ func (m *MiniApp) api(fn apiFn) http.HandlerFunc {
 		}
 		reply(200, v)
 	}
+}
+
+// setTZ stores the zone of the device, the Mini App sends it without asking the user
+func (m *MiniApp) setTZ(_ *http.Request, d *InitData, body []byte) (any, int, string) {
+	var in struct {
+		TZ string `json:"tz"`
+	}
+	if json.Unmarshal(body, &in) != nil || in.TZ == "" {
+		return nil, 400, tt(d.Lang, "app.err.bad")
+	}
+	if _, err := time.LoadLocation(in.TZ); err != nil {
+		return nil, 400, tt(d.Lang, "app.err.bad")
+	}
+	m.Meet.State.SetTZ(d.UserID, in.TZ)
+	return map[string]string{"tz": in.TZ}, 200, ""
 }
 
 type pollJSON struct {
@@ -174,12 +194,12 @@ type pollJSON struct {
 }
 
 func (m *MiniApp) getPoll(r *http.Request, d *InitData, _ []byte) (any, int, string) {
-	if d.StartParm == "" {
-		return nil, 400, "Календарь нужно открывать по кнопке под встречей в чате"
+	if d.StartParm == "" || d.StartParm == "tz" {
+		return nil, 400, tt(d.Lang, "app.err.nopoll")
 	}
 	v, err := m.Meet.TFM.GetPoll(r.Context(), d.UserID, d.StartParm)
 	if err != nil {
-		return nil, 404, tfmMessage(err)
+		return nil, 404, tfmMessage(d.Lang, err)
 	}
 	out := pollJSON{ID: v.ID, Title: v.Title, OrgTZ: v.TZ, Dmin: v.Dmin * 15, Slots: v.Slots, Marks: map[string]string{},
 		State: v.State, Responded: v.RespondedN, Role: v.Role, Name: d.Name}
@@ -202,11 +222,11 @@ func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, str
 		TZ    string            `json:"tz"`
 	}
 	if json.Unmarshal(body, &in) != nil || d.StartParm == "" {
-		return nil, 400, "Некорректный запрос"
+		return nil, 400, tt(d.Lang, "app.err.bad")
 	}
 	v, err := m.Meet.TFM.GetPoll(r.Context(), d.UserID, d.StartParm)
 	if err != nil {
-		return nil, 404, tfmMessage(err)
+		return nil, 404, tfmMessage(d.Lang, err)
 	}
 	var set []api.Mark
 	n := 0
@@ -224,7 +244,7 @@ func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, str
 	res, err := m.Meet.TFM.Patch(r.Context(), d.UserID, d.StartParm, api.PatchInput{Name: d.Name, Set: set})
 	if err != nil {
 		slog.Warn("miniapp save", "err", err)
-		return nil, 409, tfmMessage(err)
+		return nil, 409, tfmMessage(d.Lang, err)
 	}
 	slog.Info("miniapp saved", "poll", d.StartParm, "user", d.UserID, "marks", n)
 	m.Meet.dropPicker(d.StartParm, d.UserID)

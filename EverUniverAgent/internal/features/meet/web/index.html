@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>Календарь встречи</title>
+<title>Calendar</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="config.js"></script>
 <style>
@@ -24,22 +24,37 @@ footer{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(
 footer button{width:100%;padding:13px;border:0;border-radius:12px;background:var(--btn);color:var(--btnfg);font-size:16px}
 footer button:disabled{opacity:.5}
 </style></head><body>
-<header><h1 id="title">Загрузка…</h1><div class="sub" id="sub"></div></header>
+<header><h1 id="title">…</h1><div class="sub" id="sub"></div></header>
 <div class="tools" id="tools" hidden>
-<button class="tool on" data-m="yes">✅ Подходит</button><button class="tool" data-m="maybe">❓ Если надо</button><button class="tool" data-m="">✕ Стереть</button></div>
+<button class="tool on" data-m="yes" id="t-yes"></button><button class="tool" data-m="maybe" id="t-maybe"></button><button class="tool" data-m="" id="t-none"></button></div>
 <div class="wrap"><table id="grid"></table></div>
 <div class="msg" id="msg"></div>
-<footer><button id="save" disabled>Сохранить</button></footer>
+<footer><button id="save" disabled></button></footer>
 <script>
 const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
 const initData=tg?tg.initData:"";
+const I={
+en:{title_fail:"Could not open",no_init:"Open the calendar with the button under the meeting in Telegram",yes:"✅ Fits",maybe:"❓ If needed",none:"✕ Erase",save:"Save",saving:"Saving…",
+ saved:"Saved. Answered: %n",saved_cant:" (you marked “can’t make it”)",closed:"Answers are closed",dur:"Duration: ",min:" min",h:" h",zone:". Time is shown in your time zone: ",org:" (the organizer has ",orgend:")",
+ hint:"Choose a mode and drag a finger over the times: down a column paints several hours. “Save” sends the answer to the organizer",
+ tz_saved:"Your time zone is saved: %z. Go back to the chat and tap Refresh",tz_title:"Time zone detected",unauth:"Open the calendar from Telegram again"},
+ru:{title_fail:"Не получилось открыть",no_init:"Откройте календарь по кнопке под встречей в Telegram",yes:"✅ Подходит",maybe:"❓ Если надо",none:"✕ Стереть",save:"Сохранить",saving:"Сохраняю…",
+ saved:"Сохранено. Ответили: %n",saved_cant:" (вы отметили «не смогу»)",closed:"Приём ответов закрыт",dur:"Длительность: ",min:" мин",h:" ч",zone:". Время показано в вашем поясе: ",org:" (у организатора ",orgend:")",
+ hint:"Выберите режим и проведите пальцем по времени: вниз по колонке закрашивается несколько часов. «Сохранить» отправит ответ организатору",
+ tz_saved:"Ваш пояс сохранён: %z. Вернитесь в чат и нажмите «Обновить»",tz_title:"Пояс определён",unauth:"Откройте календарь из Telegram заново"},
+uk:{title_fail:"Не вдалося відкрити",no_init:"Відкрийте календар кнопкою під зустріччю в Telegram",yes:"✅ Підходить",maybe:"❓ Якщо треба",none:"✕ Стерти",save:"Зберегти",saving:"Зберігаю…",
+ saved:"Збережено. Відповіли: %n",saved_cant:" (ви позначили «не зможу»)",closed:"Прийом відповідей закрито",dur:"Тривалість: ",min:" хв",h:" год",zone:". Час показано у вашому поясі: ",org:" (в організатора ",orgend:")",
+ hint:"Оберіть режим і проведіть пальцем по часу: вниз по колонці зафарбовується кілька годин. «Зберегти» надішле відповідь організатору",
+ tz_saved:"Ваш пояс збережено: %z. Поверніться в чат і натисніть «Оновити»",tz_title:"Пояс визначено",unauth:"Відкрийте календар із Telegram заново"}};
+const code=((tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.language_code)||navigator.language||"en").toLowerCase().split("-")[0];
+const lang=I[code]?code:"en",T=I[lang];
 const dtz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
 let P=null,marks={},tool="yes",dirty=false;
 const $=id=>document.getElementById(id);
-async function api(p,b){const r=await fetch((window.MEET_API||"")+"/app/api/"+p,{method:"POST",headers:{Authorization:"tma "+initData,"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(j.message||"Ошибка");return j}
+async function api(p,b){const r=await fetch((window.MEET_API||"")+"/app/api/"+p,{method:"POST",headers:{Authorization:"tma "+initData,"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(r.status==401?T.unauth:(j.message||"Error"));return j}
 function say(t,e){$("msg").textContent=t||"";$("msg").className="msg"+(e?" err":"")}
-const fday=new Intl.DateTimeFormat("ru",{weekday:"short",day:"numeric",month:"short",timeZone:dtz});
-const ftime=new Intl.DateTimeFormat("ru",{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:dtz});
+const fday=new Intl.DateTimeFormat(lang,{weekday:"short",day:"numeric",month:"short",timeZone:dtz});
+const ftime=new Intl.DateTimeFormat(lang,{hour:"2-digit",minute:"2-digit",hourCycle:"h23",timeZone:dtz});
 const fkey=new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:dtz});
 function render(){
  const days=[],times=new Set(),cell={};
@@ -58,16 +73,20 @@ g.addEventListener("pointerdown",e=>{down=true;paint(e.target.closest("td"))});
 g.addEventListener("pointermove",e=>{if(!down)return;paint(document.elementFromPoint(e.clientX,e.clientY)?.closest("td"))});
 addEventListener("pointerup",()=>down=false);addEventListener("pointercancel",()=>down=false);
 document.querySelectorAll(".tool").forEach(b=>b.onclick=()=>{tool=b.dataset.m;document.querySelectorAll(".tool").forEach(x=>x.classList.toggle("on",x==b))});
-$("save").onclick=async()=>{$("save").disabled=true;say("Сохраняю…");
- try{const r=await api("save",{marks,tz:dtz});dirty=false;say("Сохранено. Ответили: "+r.responded+(r.count?"":" (вы отметили «не смогу»)"));
+$("save").onclick=async()=>{$("save").disabled=true;say(T.saving);
+ try{const r=await api("save",{marks,tz:dtz});dirty=false;say(T.saved.replace("%n",r.responded)+(r.count?"":T.saved_cant));
   if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred("success");setTimeout(()=>tg&&tg.close(),900)}
  catch(e){say(e.message,true);$("save").disabled=false}};
+$("t-yes").textContent=T.yes;$("t-maybe").textContent=T.maybe;$("t-none").textContent=T.none;$("save").textContent=T.save;
 (async()=>{try{
- if(!initData)throw new Error("Откройте календарь по кнопке под встречей в Telegram");
+ if(!initData)throw new Error(T.no_init);
+ const sp=(tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
+ if(sp==="tz"){ // only the time zone of the device is wanted, nobody is asked for it
+  await api("tz",{tz:dtz});$("title").textContent=T.tz_title;$("save").parentElement.hidden=true;say(T.tz_saved.replace("%z",dtz));setTimeout(()=>tg.close(),2500);return}
  P=await api("poll");marks=P.marks||{};
  $("title").textContent=P.title;
- $("sub").textContent="Длительность: "+(P.dmin>=60?(P.dmin/60)+" ч":P.dmin+" мин")+". Время показано в вашем поясе: "+dtz+(P.org_tz!=dtz?" (у организатора "+P.org_tz+")":"");
- if(P.state!=="open"){say("Приём ответов закрыт");return}
- $("tools").hidden=false;render();say("Выберите режим и проведите пальцем по времени: вниз по колонке закрашивается несколько часов. «Сохранить» отправит ответ организатору.");
-}catch(e){$("title").textContent="Не получилось открыть";say(e.message,true)}})();
+ $("sub").textContent=T.dur+(P.dmin>=60?(P.dmin/60)+T.h:P.dmin+T.min)+T.zone+dtz+(P.org_tz!=dtz?T.org+P.org_tz+T.orgend:"");
+ if(P.state!=="open"){say(T.closed);return}
+ $("tools").hidden=false;render();say(T.hint);
+}catch(e){$("title").textContent=T.title_fail;say(e.message,true)}})();
 </script></body></html>

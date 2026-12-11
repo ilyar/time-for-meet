@@ -199,9 +199,9 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 }
 
 var (
-	ann = telegram.User{ID: 1, FirstName: "Ann"}
-	bob = telegram.User{ID: 2, FirstName: "Bob"}
-	cy  = telegram.User{ID: 3, FirstName: "Cy"}
+	ann = telegram.User{ID: 1, FirstName: "Ann", LanguageCode: "ru"}
+	bob = telegram.User{ID: 2, FirstName: "Bob", LanguageCode: "ru"}
+	cy  = telegram.User{ID: 3, FirstName: "Cy", LanguageCode: "ru"}
 )
 
 // publishPollAgain publishes one more poll for Ann in the same scene and returns its id
@@ -244,11 +244,13 @@ func (s *scene) publishPoll(extra ...string) string {
 	}
 	s.tap(ann, start, 0)
 	w := s.lastEphID()
-	if !strings.Contains(s.tg.e(w).Text, "каком городе") {
-		t.Fatalf("expected the city question: %q", s.tg.e(w).Text)
+	if !strings.Contains(s.tg.e(w).Text, "Пояс пока не известен") || !strings.Contains(s.tg.e(w).Text, "UTC") {
+		t.Fatalf("expected the labeled default zone: %q", s.tg.e(w).Text)
 	}
-	s.tap(ann, findBtn(s.tg.e(w).KB, "Берлин"), w)
-	if !strings.Contains(s.tg.e(w).Text, "Europe/Berlin") {
+	// the Mini App reads the zone from the device of the organizer, the wizard picks it up on refresh, nobody is asked
+	s.b.State.SetTZ(ann.ID, "Europe/Berlin")
+	s.tap(ann, wcb("t", strings.Split(findBtn(s.tg.e(w).KB, "Опубликовать"), "|")[2], ""), w)
+	if !strings.Contains(s.tg.e(w).Text, "Europe/Berlin") || strings.Contains(s.tg.e(w).Text, "Пояс пока не известен") {
 		t.Fatalf("zone not applied: %q", s.tg.e(w).Text)
 	}
 	s.tap(ann, findBtn(s.tg.e(w).KB, "Опубликовать"), w)

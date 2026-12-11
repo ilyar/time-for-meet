@@ -12,7 +12,8 @@ The scheduling logic and its storage live in time_for_meet_bot, this bot only ta
 
 - the bot reaches time_for_meet_bot by private messages between the two bots (bot-to-bot), no shared network or secret is needed
 - the participants mark time in an ephemeral message that only they see, or in the Mini App calendar that opens from the card
-- the Mini App page is static and reads the time zone of the device, so the bot does not ask for a city
+- the bot never asks for a time zone: the Mini App page reads it from the device and the bot remembers it
+- texts follow the interface language of the Telegram profile: English by default and as the fallback, Russian and Ukrainian are translated
 - the card in the group updates after the answers, the organizer sees the best times, picks one and replies to the card with the event link
 - the final message carries the title, the time and the link, and an `.ics` file
 - the organizer can cancel the meeting or restart the time picking for the same event
@@ -23,6 +24,7 @@ The scheduling logic and its storage live in time_for_meet_bot, this bot only ta
 |------|---------|
 | `cmd/agent` | the executable, wires the parts together |
 | `internal/app` | shell of the bot: routing of updates to features, `/help`, HTTP routes, background work |
+| `internal/i18n` | language choice and locale catalogs, every component embeds its own `locales` folder |
 | `internal/telegram` | Bot API client, update types, keyboards, ephemeral messages |
 | `internal/features/meet` | the `/meet` feature |
 | `internal/features/meet/storage` | databases of the feature behind the `meet.Persistence` interface |
@@ -50,8 +52,26 @@ A callback of a feature needs a prefix that no other feature uses
 | `ADDR` | listen address of the HTTP routes | `:8081` |
 | `APP_LINK` | direct link of the Mini App `https://t.me/<bot>/<app>`, empty hides the calendar button | none |
 | `APP_ORIGIN` | origin of the page when it is hosted elsewhere, for CORS | none |
+| `DEFAULT_TZ` | zone shown to an organizer whose device zone is not known yet, always labeled in the wizard | `UTC` |
 
 Both bots need Bot-to-Bot Communication Mode in BotFather
+
+## Languages
+
+The language of a user comes from `language_code` in the Telegram profile, a code without a translation gets English
+
+A message in a group is shared, so it uses the language of the organizer, the private screens of a participant and the Mini App use the language of that participant
+
+Texts live in `locales/en.json`, `ru.json` and `uk.json` next to the code that uses them, English is the reference and a test compares the keys and the format verbs of the other files with it
+
+To add a language, add it to `i18n.Langs` and put a file with all keys into every `locales` folder
+
+## Time zone
+
+Nobody is asked for a time zone, the Mini App reads it from the device with `Intl` and stores it for the user
+
+- a participant who has not opened the Mini App yet sees the time zone of the organizer, labeled in the private screen
+- an organizer without a stored zone gets `DEFAULT_TZ` in the wizard with a hint and the button to detect the zone, the button opens the Mini App with the start parameter `tz`, which stores the zone and closes, then the organizer taps Refresh
 
 ## Mini App
 
@@ -88,6 +108,6 @@ The tests use `testkit` of time_for_meet_bot as the service and a fake Telegram
 
 ## Open questions
 
-- the texts that users read are in Russian, the choice of the language is not made
 - the default of the service `reveal=organizer` hides the summary from participants
+- the first poll of an organizer who never opened the Mini App uses `DEFAULT_TZ` unless they detect the zone first
 - tasks not done yet: events for subscribers, the widget in private chats, a Telegram webhook, a reminder and a hint to shift the time by an hour

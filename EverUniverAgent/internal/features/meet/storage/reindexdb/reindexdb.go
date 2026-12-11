@@ -4,6 +4,7 @@ package reindexdb
 
 import (
 	"github.com/EverUniver/Agent/internal/features/meet"
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/restream/reindexer/v5"
 	_ "github.com/restream/reindexer/v5/bindings/builtin"
 )
@@ -16,6 +17,7 @@ type cardRec struct {
 	OrganizerID int64  `json:"organizer_id" reindex:"organizer_id"`
 	Title       string `json:"title"`
 	Notified    bool   `json:"notified"`
+	Lang        string `json:"lang"`
 	Awaiting    bool   `json:"awaiting"`
 	Superseded  bool   `json:"superseded"`
 	PropStart   int64  `json:"prop_start"`
@@ -51,7 +53,7 @@ func (r *Store) Load() (map[string]*meet.Card, map[int64]meet.UserPrefs, error) 
 	it := r.db.Query("cards").Exec()
 	for it.Next() {
 		c := it.Object().(*cardRec)
-		cards[c.PollID] = &meet.Card{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur}
+		cards[c.PollID] = &meet.Card{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Lang: i18n.Lang(c.Lang), Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur}
 	}
 	if err := it.Error(); err != nil {
 		it.Close()
@@ -68,7 +70,7 @@ func (r *Store) Load() (map[string]*meet.Card, map[int64]meet.UserPrefs, error) 
 }
 
 func (r *Store) PutCard(c *meet.Card) error {
-	return r.db.Upsert("cards", &cardRec{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur})
+	return r.db.Upsert("cards", &cardRec{PollID: c.PollID, ChatID: c.ChatID, ThreadID: c.ThreadID, MessageID: c.MessageID, OrganizerID: c.OrganizerID, Title: c.Title, Notified: c.Notified, Lang: string(c.Lang), Awaiting: c.Awaiting, Superseded: c.Superseded, PropStart: c.PropStart, PropDur: c.PropDur})
 }
 
 func (r *Store) PutUser(id int64, p meet.UserPrefs) error {

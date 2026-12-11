@@ -1,6 +1,8 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
+
 	"log/slog"
 	"sync"
 )
@@ -14,6 +16,8 @@ type Card struct {
 	OrganizerID int64  `json:"organizer_id"`
 	Title       string `json:"title"`
 	Notified    bool   `json:"notified"` // the deadline message was posted
+	// Lang is the language of the group messages, the language of the organizer
+	Lang i18n.Lang `json:"lang"`
 	// Awaiting is set after the organizer picked a time: the Luma event link is expected next
 	Awaiting   bool  `json:"awaiting"`
 	Superseded bool  `json:"superseded"` // the time picking was restarted with a new card

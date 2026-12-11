@@ -1,6 +1,7 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
 	"github.com/EverUniver/Agent/internal/telegram"
 	"github.com/ever-guild/time_for_meet_bot/api"
 	"github.com/ever-guild/time_for_meet_bot/client"
@@ -9,7 +10,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -27,6 +27,8 @@ type Feature struct {
 	CardDelay time.Duration
 	// AppLink is the direct Mini App link https://t.me/<bot>/<app>; empty hides the calendar button
 	AppLink string
+	// DefaultTZ is the zone used for an organizer whose device zone is not known yet
+	DefaultTZ string
 	// BotToken validates the Mini App init data, empty disables the Mini App API
 	BotToken string
 	// AppOrigin is the origin of a separately hosted Mini App page allowed to call the API
@@ -42,7 +44,7 @@ type Feature struct {
 }
 
 func New(tg telegram.API, c *client.Client, st *State) *Feature {
-	return &Feature{TG: tg, TFM: c, State: st, Now: time.Now, CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
+	return &Feature{TG: tg, TFM: c, State: st, Now: time.Now, DefaultTZ: "UTC", CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
 		wizards: map[string]*wizard{}, pickers: map[string]*picker{}, locks: map[string]*sync.Mutex{}, edits: map[string]*cardEdit{}}
 }
 
@@ -78,8 +80,8 @@ func (b *Feature) Run(ctx context.Context) { b.RunScheduler(ctx, 30*time.Second)
 func (b *Feature) Name() string { return "meet" }
 
 // Help is the line the bot shows for /help
-func (b *Feature) Help() string {
-	return "/meet Тема встречи: помогаю группе выбрать время встречи. Участники отмечают удобное время кнопками или в календаре, их ответы видите только вы."
+func (b *Feature) Help(lang i18n.Lang) string {
+	return tt(lang, "meet.help")
 }
 
 // Handle processes one Telegram update and reports whether it belonged to this feature
@@ -115,24 +117,24 @@ func (b *Feature) onMessage(ctx context.Context, m *telegram.Message) bool {
 	switch cmd {
 	case "meet":
 		if m.Chat.Type != "group" && m.Chat.Type != "supergroup" {
-			b.reply(ctx, m, "Команда /meet работает в групповом чате: добавьте меня в группу и напишите там.")
+			b.reply(ctx, m, tm(m, "meet.grouponly"))
 			return true
 		}
 		title := strings.TrimSpace(arg)
 		if title == "" {
-			title = "Встреча"
+			title = tm(m, "meet.defaulttitle")
 		}
 		if runes(title) > 120 {
 			title = string([]rune(title)[:120])
 		}
-		w := &wizard{ID: randID(4), Organizer: m.From.ID, Name: m.From.DisplayName(), ChatID: m.Chat.ID, ThreadID: m.ThreadID,
+		w := &wizard{Lang: msgLang(m), ID: randID(4), Organizer: m.From.ID, Name: m.From.DisplayName(), ChatID: m.Chat.ID, ThreadID: m.ThreadID,
 			Title: title, Dur: 60, Preset: "f", Days: map[int]bool{}}
 		b.mu.Lock()
 		b.wizards[w.ID] = w
 		b.mu.Unlock()
-		kb := telegram.Keyboard{{{Text: "Настроить встречу", Data: "w|s|" + w.ID}}}
+		kb := telegram.Keyboard{{{Text: tm(m, "meet.setupbtn"), Data: "w|s|" + w.ID}}}
 		_, err := b.TG.Send(ctx, telegram.SendParams{ChatID: m.Chat.ID, ThreadID: m.ThreadID, ReplyTo: m.MessageID,
-			Text: fmt.Sprintf("📅 %s\n%s создаёт встречу. Нажмите кнопку, чтобы выбрать дни и время (это увидите только вы).", title, w.Name), Keyboard: kb})
+			Text: tm(m, "meet.prompt", title, w.Name), Keyboard: kb})
 		if err != nil {
 			slog.Error("send wizard prompt", "err", err)
 		}
@@ -172,7 +174,7 @@ func (b *Feature) onCallback(ctx context.Context, q *telegram.CallbackQuery) boo
 	switch c.Op {
 	case OpOpen:
 		b.openPicker(ctx, q, c)
-	case OpDay, OpToggle, OpAllDay, OpReset, OpCant, OpDone, OpTZ:
+	case OpDay, OpToggle, OpAllDay, OpReset, OpCant, OpDone:
 		b.onPicker(ctx, q, c)
 	case OpSummary, OpPick, OpConfirm, OpCancel, OpRestart:
 		b.onSummary(ctx, q, c)
@@ -187,20 +189,20 @@ func isNotModified(err error) bool {
 	return ok && strings.Contains(e.Description, "not modified")
 }
 
-func tfmMessage(err error) string {
+func tfmMessage(lang i18n.Lang, err error) string {
 	switch {
 	case client.IsCode(err, "poll_closed"):
-		return "Приём ответов закрыт"
+		return tt(lang, "err.closed")
 	case client.IsCode(err, "not_found"):
-		return "Опрос не найден или удалён"
+		return tt(lang, "err.notfound")
 	case client.IsCode(err, "forbidden"), client.IsCode(err, "not_organizer"):
-		return "Это доступно только организатору"
+		return tt(lang, "err.organizeronly")
 	case client.IsCode(err, "limit_exceeded"):
-		return "Достигнут лимит участников"
+		return tt(lang, "err.limit")
 	case client.IsCode(err, "rate_limited"):
-		return "Слишком часто, подождите секунду"
+		return tt(lang, "err.rate")
 	}
-	return "Что-то пошло не так, попробуйте ещё раз"
+	return tt(lang, "err.generic")
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }

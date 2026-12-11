@@ -1,6 +1,8 @@
 package meet
 
 import (
+	"github.com/EverUniver/Agent/internal/i18n"
+
 	"github.com/EverUniver/Agent/internal/telegram"
 
 	"fmt"
@@ -11,6 +13,7 @@ import (
 
 // PickerPoll is the part of a poll the picker needs
 type PickerPoll struct {
+	Lang     i18n.Lang
 	ID       string
 	Slots    []int64 // minutes since the UTC epoch, ascending
 	SlotStep int
@@ -26,8 +29,6 @@ const (
 	maxDays = 7
 	perRow  = 4
 )
-
-var weekdays = [...]string{"Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"}
 
 func local(minutes int64, loc *time.Location) time.Time {
 	return time.Unix(minutes*60, 0).In(loc)
@@ -47,7 +48,7 @@ func Days(p PickerPoll, loc *time.Location) []Day {
 		t := local(s, loc)
 		key := t.Format("2006-01-02")
 		if key != last {
-			days = append(days, Day{Label: fmt.Sprintf("%s %d", weekdays[t.Weekday()], t.Day())})
+			days = append(days, Day{Label: fmt.Sprintf("%s %d", tt(p.Lang, "weekday."+strconv.Itoa(int(t.Weekday()))), t.Day())})
 			last = key
 		}
 		d := &days[len(days)-1]
@@ -116,9 +117,9 @@ func Picker(p PickerPoll, marks Marks, loc *time.Location, day int) telegram.Key
 	}
 	d := strconv.Itoa(day)
 	kb = append(kb,
-		[]telegram.Button{{Text: "Весь день ✅", Data: Callback{p.ID, OpAllDay, d}.Encode()}, {Text: "Сбросить", Data: Callback{p.ID, OpReset, d}.Encode()}},
-		[]telegram.Button{{Text: "Не смогу", Data: Callback{p.ID, OpCant, ""}.Encode()}, {Text: "Мой пояс", Data: Callback{p.ID, OpTZ, ""}.Encode()}},
-		[]telegram.Button{{Text: "Готово", Data: Callback{p.ID, OpDone, ""}.Encode()}},
+		[]telegram.Button{{Text: tt(p.Lang, "picker.allday"), Data: Callback{p.ID, OpAllDay, d}.Encode()}, {Text: tt(p.Lang, "picker.reset"), Data: Callback{p.ID, OpReset, d}.Encode()}},
+		[]telegram.Button{{Text: tt(p.Lang, "picker.cant"), Data: Callback{p.ID, OpCant, ""}.Encode()}},
+		[]telegram.Button{{Text: tt(p.Lang, "picker.done"), Data: Callback{p.ID, OpDone, ""}.Encode()}},
 	)
 	return kb
 }
