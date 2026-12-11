@@ -32,6 +32,8 @@ type Bot struct {
 	Now   func() time.Time
 	// CardDelay is the minimum time between edits of one card (default 3 s).
 	CardDelay time.Duration
+	// AppLink is the direct Mini App link https://t.me/<bot>/<app>; empty hides the calendar button.
+	AppLink string
 	// PatchDelay is how long taps are collected before one request goes to tfm (default 800 ms).
 	PatchDelay time.Duration
 

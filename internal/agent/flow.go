@@ -115,7 +115,7 @@ func (b *Bot) refreshCard(ctx context.Context, poll string) {
 		}
 		text = fmt.Sprintf("⏳ %s\n\nВремя выбрано: %s (%s). Организатор создаёт событие в Luma, итог появится здесь.", v.Title, fmtRange(card.PropStart, card.PropDur, loc), v.TZ)
 	case v.State == tfm.StateOpen:
-		kb = cardKeyboard(poll)
+		kb = b.cardKeyboard(poll)
 	}
 	if err := b.TG.EditText(ctx, card.ChatID, card.MessageID, text, kb); err != nil && !isNotModified(err) {
 		slog.Warn("refresh card: edit", "err", err)
@@ -653,4 +653,11 @@ func (b *Bot) flushLocked(ctx context.Context, poll string, user int64, p *picke
 	p.pending, p.needRow = nil, false
 	b.touchCard(poll)
 	return nil
+}
+
+// dropPicker forgets the cached picker so the next tap reloads the answer saved elsewhere (the Mini App).
+func (b *Bot) dropPicker(poll string, user int64) {
+	b.mu.Lock()
+	delete(b.pickers, pkey(poll, user))
+	b.mu.Unlock()
 }

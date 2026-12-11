@@ -324,7 +324,7 @@ func (b *Bot) publish(ctx context.Context, q *CallbackQuery, w *wizard) {
 		return
 	}
 	card := &Card{PollID: p.ID, ChatID: w.ChatID, ThreadID: w.ThreadID, OrganizerID: w.Organizer, Title: w.Title}
-	s, err := b.TG.Send(ctx, SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: b.cardText(p, 0), Keyboard: cardKeyboard(p.ID)})
+	s, err := b.TG.Send(ctx, SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: b.cardText(p, 0), Keyboard: b.cardKeyboard(p.ID)})
 	if err != nil {
 		slog.Error("send card", "err", err)
 		_ = b.TG.Answer(ctx, q.ID, "Не удалось опубликовать карточку в группе", true)
@@ -344,6 +344,10 @@ func (b *Bot) publish(ctx context.Context, q *CallbackQuery, w *wizard) {
 	}
 }
 
-func cardKeyboard(poll string) Keyboard {
-	return Keyboard{{{"Выбрать время", Callback{poll, OpOpen, ""}.Encode()}, {"Итоги", Callback{poll, OpSummary, ""}.Encode()}}}
+func (b *Bot) cardKeyboard(poll string) Keyboard {
+	k := Keyboard{{{"Выбрать время", Callback{poll, OpOpen, ""}.Encode()}, {"Итоги", Callback{poll, OpSummary, ""}.Encode()}}}
+	if b.AppLink != "" {
+		k = append(k, []Button{{"📆 Открыть календарь", URLPrefix + b.AppLink + "?startapp=" + poll}})
+	}
+	return k
 }

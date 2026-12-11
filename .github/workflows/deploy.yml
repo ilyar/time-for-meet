@@ -16,6 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/qa
+      - name: Mini App calendar (static page; its API lives on the VPS)
+        env:
+          TFM_API_URL: ${{ vars.TFM_API_URL }}
+        run: |
+          mkdir -p dist/app
+          cp internal/agent/web/index.html dist/app/index.html
+          printf 'window.TFM_API=%s;\n' "$(printf '%s' "$TFM_API_URL" | jq -Rs .)" > dist/app/config.js
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

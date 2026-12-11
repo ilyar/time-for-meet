@@ -60,10 +60,12 @@ func main() {
 		client = agent.NewTFMOver(link)
 	}
 	bot := agent.NewBot(tg, client, st)
+	bot.AppLink = os.Getenv("AGENT_APP_LINK") // https://t.me/<bot>/<app> once the Mini App is created in BotFather
 	slog.Info("agent started", "bot", "@"+me.Username, "tfm", map[bool]string{true: "bot-to-bot @" + peerName, false: tfmURL}[viaBot])
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"status":"ok"}`)) })
+	(&agent.MiniApp{Bot: bot, Token: token, MaxAge: 24 * time.Hour, AllowOrigin: os.Getenv("AGENT_APP_ORIGIN")}).Mount(mux)
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
