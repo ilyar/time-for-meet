@@ -243,7 +243,7 @@ func (m *MiniApp) createMeeting(r *http.Request, d *InitData, body []byte) (any,
 		}
 		w.Title = title
 	}
-	w.Dur, w.Preset, w.Deadline, w.Days, w.TZ, w.TZKnown = in.Dur, in.Preset, in.Deadline, days, tz, true
+	w.Dur, w.Preset, w.Deadline, w.Days, w.TZ = in.Dur, in.Preset, in.Deadline, days, tz
 	w.Name = d.Name
 	m.Meet.State.SetTZ(d.UserID, tz)
 	if msg, ok := m.Meet.createFromWizard(r.Context(), w, loc); !ok {

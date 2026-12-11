@@ -45,6 +45,7 @@ func TestPickLanguage(t *testing.T) {
 func TestCommandAnswersInTheLanguageOfTheUser(t *testing.T) {
 	for code, want := range map[string]string{"uk": "створює зустріч", "ru": "создаёт встречу", "fr": "is creating a meeting"} {
 		s := newScene(t)
+		s.b.AppLink = testAppLink
 		u := telegram.User{ID: 9, FirstName: "Zed", LanguageCode: code}
 		s.text(u, "/meet Sync")
 		if len(s.tg.sent) == 0 || !strings.Contains(s.tg.sent[0].Text, want) {

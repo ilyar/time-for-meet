@@ -125,19 +125,13 @@ func (b *Feature) onMessage(ctx context.Context, m *telegram.Message) bool {
 		if runes(title) > 120 {
 			title = string([]rune(title)[:120])
 		}
-		w := &wizard{Lang: msgLang(m), ID: randID(4), Organizer: m.From.ID, Name: m.From.DisplayName(), ChatID: m.Chat.ID, ThreadID: m.ThreadID,
-			Title: title, Dur: 60, Preset: "f", Days: map[int]bool{}}
-		b.mu.Lock()
-		b.wizards[w.ID] = w
-		b.mu.Unlock()
-		// with the Mini App the wizard opens there, so the zone of the organizer comes from the device
-		setup := "w|s|" + w.ID
-		if b.AppLink != "" {
-			setup = telegram.URLPrefix + b.AppLink + "?startapp=w_" + w.ID
+		if b.AppLink == "" { // the wizard lives in the Mini App, without it there is nothing to open
+			b.reply(ctx, m, tm(m, "meet.noapp"))
+			return true
 		}
-		kb := telegram.Keyboard{{{Text: tm(m, "meet.setupbtn"), Data: setup}}}
+		w := b.newWizard(msgLang(m), *m.From, m.Chat.ID, m.ThreadID, title)
 		_, err := b.TG.Send(ctx, telegram.SendParams{ChatID: m.Chat.ID, ThreadID: m.ThreadID, ReplyTo: m.MessageID,
-			Text: tm(m, "meet.prompt", title, w.Name), Keyboard: kb})
+			Text: tm(m, "meet.prompt", title, w.Name), Keyboard: b.setupKeyboard(w)})
 		if err != nil {
 			slog.Error("send wizard prompt", "err", err)
 		}
@@ -166,10 +160,6 @@ func (b *Feature) reply(ctx context.Context, m *telegram.Message, text string) {
 }
 
 func (b *Feature) onCallback(ctx context.Context, q *telegram.CallbackQuery) bool {
-	if strings.HasPrefix(q.Data, "w|") {
-		b.onWizard(ctx, q)
-		return true
-	}
 	c, err := ParseCallback(q.Data)
 	if err != nil {
 		return false // not a callback of this feature

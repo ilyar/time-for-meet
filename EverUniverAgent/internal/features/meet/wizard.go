@@ -9,13 +9,10 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sort"
-	"strings"
 	"time"
 )
 
 type wizard struct {
-	TZKnown   bool // false while the zone of the organizer is not read from a device yet
 	Lang      i18n.Lang
 	ID        string
 	Organizer int64
@@ -28,7 +25,6 @@ type wizard struct {
 	Days      map[int]bool // offsets from today in the poll zone
 	Deadline  int          // hours, 0 = none
 	TZ        string
-	EphID     int64
 	Published bool
 }
 
@@ -52,39 +48,6 @@ func (b *Feature) wiz(id string) *wizard {
 	return b.wizards[id]
 }
 
-func wcb(op, id, arg string) string {
-	s := "w|" + op + "|" + id
-	if arg != "" {
-		s += "|" + arg
-	}
-	return s
-}
-
-func (w *wizard) text(loc *time.Location, now time.Time) string {
-	var days []string
-	var offs []int
-	for o := range w.Days {
-		offs = append(offs, o)
-	}
-	sort.Ints(offs)
-	for _, o := range offs {
-		days = append(days, dayLabel(w.Lang, now.In(loc).AddDate(0, 0, o)))
-	}
-	ds := tt(w.Lang, "wiz.nodays")
-	if len(days) > 0 {
-		ds = strings.Join(days, ", ")
-	}
-	dl := tt(w.Lang, "wiz.nodeadline")
-	if w.Deadline > 0 {
-		dl = tt(w.Lang, "wiz.deadline", w.Deadline)
-	}
-	s := tt(w.Lang, "wiz.summary", w.Title, durLabel(w.Lang, w.Dur), ds, tt(w.Lang, "preset."+w.Preset), loc, dl)
-	if !w.TZKnown {
-		s += "\n\n" + tt(w.Lang, "wiz.tzhint", loc)
-	}
-	return s
-}
-
 func durLabel(lang i18n.Lang, m int) string {
 	for _, d := range durations {
 		if d == m {
@@ -92,145 +55,6 @@ func durLabel(lang i18n.Lang, m int) string {
 		}
 	}
 	return tt(lang, "dur.other", m)
-}
-
-func (b *Feature) wizardKeyboard(w *wizard, loc *time.Location, now time.Time) telegram.Keyboard {
-	var kb telegram.Keyboard
-	var row []telegram.Button
-	for _, d := range durations {
-		l := durLabel(w.Lang, d)
-		if d == w.Dur {
-			l = "• " + l
-		}
-		row = append(row, telegram.Button{Text: l, Data: wcb("u", w.ID, itoa(d))})
-	}
-	kb = append(kb, row)
-	row = nil
-	for o := 0; o < 7; o++ {
-		l := dayLabel(w.Lang, now.In(loc).AddDate(0, 0, o))
-		if w.Days[o] {
-			l = "✅ " + l
-		}
-		row = append(row, telegram.Button{Text: l, Data: wcb("y", w.ID, itoa(o))})
-		if len(row) == 3 {
-			kb = append(kb, row)
-			row = nil
-		}
-	}
-	if len(row) > 0 {
-		kb = append(kb, row)
-	}
-	row = nil
-	for _, k := range []string{"m", "d", "e", "f"} {
-		l := tt(w.Lang, "preset."+k)
-		if k == w.Preset {
-			l = "• " + l
-		}
-		row = append(row, telegram.Button{Text: l, Data: wcb("p", w.ID, k)})
-	}
-	kb = append(kb, row)
-	row = nil
-	for _, d := range []struct {
-		L string
-		H int
-	}{{tt(w.Lang, "wiz.dl.none"), 0}, {tt(w.Lang, "wiz.dl.24"), 24}, {tt(w.Lang, "wiz.dl.72"), 72}} {
-		l := d.L
-		if d.H == w.Deadline {
-			l = "• " + l
-		}
-		row = append(row, telegram.Button{Text: l, Data: wcb("l", w.ID, itoa(d.H))})
-	}
-	kb = append(kb, row)
-	kb = append(kb, []telegram.Button{{Text: tt(w.Lang, "btn.publish"), Data: wcb("g", w.ID, "")}})
-	return kb
-}
-
-func (b *Feature) onWizard(ctx context.Context, q *telegram.CallbackQuery) {
-	parts := strings.Split(q.Data, "|")
-	if len(parts) < 3 {
-		_ = b.TG.Answer(ctx, q.ID, "", false)
-		return
-	}
-	op, id, arg := parts[1], parts[2], ""
-	if len(parts) > 3 {
-		arg = parts[3]
-	}
-	w := b.wiz(id)
-	if w == nil || w.Published {
-		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.stale"), true)
-		return
-	}
-	if q.From.ID != w.Organizer {
-		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.configuring", w.Name), true)
-		return
-	}
-	defer b.lock("wiz:" + id)()
-	b.syncWizardTZ(w)
-	if op == "s" { // open the ephemeral wizard
-		loc, _ := time.LoadLocation(w.TZ)
-		text, kb := w.text(loc, b.Now()), b.wizardKeyboard(w, loc, b.Now())
-		s, err := b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: text, Keyboard: kb,
-			Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
-		if err != nil {
-			slog.Error("open wizard", "err", err)
-			_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.openfail"), true)
-			return
-		}
-		w.EphID = s.EphemeralMessageID
-		_ = b.TG.Answer(ctx, q.ID, "", false)
-		return
-	}
-	if q.Message != nil && q.Message.EphemeralMessageID != 0 {
-		w.EphID = q.Message.EphemeralMessageID
-	}
-	switch op {
-	case "t": // refresh: the zone may have been read from the device in the meantime
-	case "u":
-		if m := atoi(arg); m == 30 || m == 60 || m == 120 {
-			w.Dur = m
-		}
-	case "y":
-		if o := atoi(arg); o >= 0 && o < 7 {
-			if w.Days[o] {
-				delete(w.Days, o)
-			} else {
-				w.Days[o] = true
-			}
-		}
-	case "p":
-		if _, ok := presets[arg]; ok {
-			w.Preset = arg
-		}
-	case "l":
-		if h := atoi(arg); h == 0 || h == 24 || h == 72 {
-			w.Deadline = h
-		}
-	case "g":
-		b.publish(ctx, q, w)
-		return
-	}
-	_ = b.TG.Answer(ctx, q.ID, "", false)
-	b.renderWizard(ctx, w)
-}
-
-// syncWizardTZ takes the zone of the organizer from their device (saved by the Mini App), UTC is the labeled default until then
-func (b *Feature) syncWizardTZ(w *wizard) {
-	if tz := b.State.TZ(w.Organizer); tz != "" {
-		w.TZ, w.TZKnown = tz, true
-		return
-	}
-	w.TZ, w.TZKnown = "UTC", false // the wizard without the Mini App has no device to ask
-}
-
-func (b *Feature) renderWizard(ctx context.Context, w *wizard) {
-	loc, err := time.LoadLocation(w.TZ)
-	if err != nil {
-		loc = time.UTC
-	}
-	text, kb := w.text(loc, b.Now()), b.wizardKeyboard(w, loc, b.Now())
-	if err := b.TG.EditEphemeralText(ctx, w.ChatID, w.Organizer, w.EphID, text, kb); err != nil && !isNotModified(err) {
-		slog.Error("edit wizard", "err", err)
-	}
 }
 
 func atoi(s string) int {
@@ -272,22 +96,6 @@ func wizardSlots(w *wizard, loc *time.Location, now time.Time) []int64 {
 	return out
 }
 
-func (b *Feature) publish(ctx context.Context, q *telegram.CallbackQuery, w *wizard) {
-	loc, err := time.LoadLocation(w.TZ)
-	if err != nil {
-		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.needtz"), true)
-		return
-	}
-	if msg, ok := b.createFromWizard(ctx, w, loc); !ok {
-		_ = b.TG.Answer(ctx, q.ID, msg, true)
-		return
-	}
-	_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.published"), false)
-	if err := b.TG.EditEphemeralText(ctx, w.ChatID, w.Organizer, w.EphID, tt(w.Lang, "wiz.publishedtext"), nil); err != nil && !isNotModified(err) {
-		slog.Warn("close wizard", "err", err)
-	}
-}
-
 // createFromWizard creates the poll of a wizard, posts the card in the group and publishes the poll
 // On a refusal it returns the text for the user and false
 func (b *Feature) createFromWizard(ctx context.Context, w *wizard, loc *time.Location) (string, bool) {
@@ -327,4 +135,19 @@ func (b *Feature) cardKeyboard(lang i18n.Lang, poll string) telegram.Keyboard {
 		k = append(k, []telegram.Button{{Text: tt(lang, "btn.calendar"), Data: telegram.URLPrefix + b.AppLink + "?startapp=" + poll}})
 	}
 	return k
+}
+
+// newWizard registers the state that the Mini App picks up through the link of the setup button
+func (b *Feature) newWizard(lang i18n.Lang, organizer telegram.User, chatID int64, threadID int, title string) *wizard {
+	w := &wizard{Lang: lang, ID: randID(4), Organizer: organizer.ID, Name: organizer.DisplayName(), ChatID: chatID, ThreadID: threadID,
+		Title: title, Dur: 60, Preset: "f", Days: map[int]bool{}}
+	b.mu.Lock()
+	b.wizards[w.ID] = w
+	b.mu.Unlock()
+	return w
+}
+
+// setupKeyboard is the button that opens the wizard of a meeting in the Mini App, the zone of the organizer comes from the device
+func (b *Feature) setupKeyboard(w *wizard) telegram.Keyboard {
+	return telegram.Keyboard{{{Text: tt(w.Lang, "meet.setupbtn"), Data: telegram.URLPrefix + b.AppLink + "?startapp=w_" + w.ID}}}
 }

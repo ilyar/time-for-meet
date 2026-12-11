@@ -484,7 +484,7 @@ func (b *Feature) restartMeeting(ctx context.Context, q *telegram.CallbackQuery,
 		return
 	}
 	card := b.State.Card(c.Poll)
-	if card == nil {
+	if card == nil || b.AppLink == "" {
 		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.nocard"), true)
 		return
 	}
@@ -495,24 +495,15 @@ func (b *Feature) restartMeeting(ctx context.Context, q *telegram.CallbackQuery,
 	card.Awaiting, card.Superseded = false, true
 	b.State.PutCard(card)
 	b.refreshCard(ctx, c.Poll)
-	w := &wizard{Lang: langOf(q.From), ID: randID(4), Organizer: q.From.ID, Name: q.From.DisplayName(), ChatID: card.ChatID, ThreadID: card.ThreadID,
-		Title: card.Title, Dur: v.Dmin * 15, Preset: "f", Days: map[int]bool{}}
-	b.syncWizardTZ(w)
-	b.mu.Lock()
-	b.wizards[w.ID] = w
-	b.mu.Unlock()
-	loc, _ := time.LoadLocation(w.TZ)
-	if loc == nil {
-		loc = time.UTC
-	}
-	s, err := b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: w.text(loc, b.Now()), Keyboard: b.wizardKeyboard(w, loc, b.Now()),
-		Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
+	w := b.newWizard(langOf(q.From), q.From, card.ChatID, card.ThreadID, card.Title)
+	w.Dur = v.Dmin * 15
+	_, err = b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: tq(q, "restart.open", card.Title),
+		Keyboard: b.setupKeyboard(w), Ephemeral: &telegram.Ephemeral{ReceiverUserID: q.From.ID, CallbackQueryID: q.ID}})
 	if err != nil {
 		slog.Error("restart wizard", "err", err)
 		_ = b.TG.Answer(ctx, q.ID, tq(q, "err.opensetup"), true)
 		return
 	}
-	w.EphID = s.EphemeralMessageID
 	_ = b.TG.Answer(ctx, q.ID, "", false)
 }
 

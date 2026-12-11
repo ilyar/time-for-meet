@@ -1,9 +1,12 @@
 package meet
 
 import (
+	"encoding/json"
 	"github.com/EverUniver/Agent/internal/telegram"
 	"github.com/ever-guild/time_for_meet_bot/client"
 	"github.com/ever-guild/time_for_meet_bot/testkit"
+	"net/http"
+	"regexp"
 
 	"context"
 	"fmt"
@@ -204,74 +207,59 @@ var (
 	cy  = telegram.User{ID: 3, FirstName: "Cy", LanguageCode: "ru"}
 )
 
-// publishPollAgain publishes one more poll for Ann in the same scene and returns its id
-func (s *scene) publishPollAgain() string {
+const testAppLink = "https://t.me/EverUniverAgent/meet"
+
+// miniCall calls the Mini App API as a user who opened the app with the given start parameter
+func (s *scene) miniCall(startParam, path string, user telegram.User, body string) (int, map[string]any) {
+	mux := http.NewServeMux()
+	(&MiniApp{Meet: s.b, Token: "tok", MaxAge: time.Hour}).Mount(mux)
+	r := httptest.NewRequest("POST", path, strings.NewReader(body))
+	r.Header.Set("Authorization", "tma "+initFor("tok", s.now, user.ID, user.FirstName, startParam))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+var setupLink = regexp.MustCompile(`"url":"` + regexp.QuoteMeta(testAppLink) + `\?startapp=(w_[0-9a-f]+)"`)
+
+// createMeeting runs /meet and the wizard of the Mini App for Ann, whose device is in Berlin, and returns the poll id
+func (s *scene) createMeeting(title string, days ...string) string {
+	s.b.AppLink = testAppLink
 	known := map[string]bool{}
 	for id := range s.b.State.Cards {
 		known[id] = true
 	}
 	s.tg.sent = nil
-	s.text(ann, "/meet Второй")
-	start := findBtn(s.tg.sent[0].Keyboard, "Настроить")
-	s.tap(ann, start, 0)
-	w := s.lastEphID()
-	s.tap(ann, wcb("y", strings.Split(start, "|")[2], "1"), w)
-	s.tap(ann, findBtn(s.tg.e(w).KB, "Опубликовать"), w)
+	s.text(ann, "/meet "+title)
+	if len(s.tg.sent) == 0 {
+		s.t.Fatal("no setup prompt")
+	}
+	kb, _ := json.Marshal(s.tg.sent[0].Keyboard)
+	m := setupLink.FindStringSubmatch(string(kb))
+	if m == nil {
+		s.t.Fatalf("no Mini App link: %s", kb)
+	}
+	dj, _ := json.Marshal(days)
+	body := fmt.Sprintf(`{"title":%q,"dur":60,"days":%s,"preset":"f","deadline":24,"tz":"Europe/Berlin"}`, title, dj)
+	if code, out := s.miniCall(m[1], "/app/api/create", ann, body); code != 200 {
+		s.t.Fatalf("create: %d %v", code, out)
+	}
 	for id := range s.b.State.Cards {
 		if !known[id] {
 			return id
 		}
 	}
-	s.t.Fatal("second poll was not published")
+	s.t.Fatal("the poll was not published")
 	return ""
 }
 
-// publishPoll runs /meet and the wizard for Ann; returns the poll id
+func (s *scene) publishPollAgain() string { return s.createMeeting("Второй", "2026-12-15") }
+
+// publishPoll creates the standard meeting of the tests and returns the poll id
 func (s *scene) publishPoll(extra ...string) string {
-	t := s.t
-	s.text(ann, "/meet@EverUniverAgent Синк команды")
-	if len(s.tg.sent) == 0 {
-		t.Fatal("no wizard prompt")
-	}
-	prompt := s.tg.sent[0]
-	start := findBtn(prompt.Keyboard, "Настроить")
-	if start == "" {
-		t.Fatalf("no start button: %+v", prompt.Keyboard)
-	}
-	s.tap(bob, start, 0)
-	if !strings.Contains(s.tg.lastAnswer(), "Настраивает Ann") {
-		t.Fatalf("a stranger opened the wizard: %q", s.tg.lastAnswer())
-	}
-	s.tap(ann, start, 0)
-	w := s.lastEphID()
-	if !strings.Contains(s.tg.e(w).Text, "Часовой пояс устройства неизвестен") || !strings.Contains(s.tg.e(w).Text, "UTC") {
-		t.Fatalf("expected the labeled default zone: %q", s.tg.e(w).Text)
-	}
-	// the Mini App reads the zone from the device of the organizer, the wizard picks it up on refresh, nobody is asked
-	s.b.State.SetTZ(ann.ID, "Europe/Berlin")
-	s.tap(ann, wcb("t", strings.Split(findBtn(s.tg.e(w).KB, "Опубликовать"), "|")[2], ""), w)
-	if !strings.Contains(s.tg.e(w).Text, "Europe/Berlin") || strings.Contains(s.tg.e(w).Text, "Часовой пояс устройства неизвестен") {
-		t.Fatalf("zone not applied: %q", s.tg.e(w).Text)
-	}
-	s.tap(ann, findBtn(s.tg.e(w).KB, "Опубликовать"), w)
-	if !strings.Contains(s.tg.lastAnswer(), "хотя бы один день") {
-		t.Fatalf("empty publish must be refused: %q", s.tg.lastAnswer())
-	}
-	for _, d := range []int{1, 2} {
-		s.tap(ann, wcb("y", strings.Split(findBtn(s.tg.e(w).KB, "Опубликовать"), "|")[2], itoa(d)), w)
-	}
-	s.tap(ann, findBtn(s.tg.e(w).KB, "9–21"), w)
-	s.tap(ann, findBtn(s.tg.e(w).KB, "24 ч"), w)
-	s.tap(ann, findBtn(s.tg.e(w).KB, "Опубликовать"), w)
-	// the card is the last public message
-	var id string
-	for _, c := range s.b.State.Cards {
-		id = c.PollID
-	}
-	if id == "" {
-		t.Fatalf("no card saved; wizard: %q", s.tg.e(w).Text)
-	}
-	return id
+	return s.createMeeting("Синк команды", "2026-12-15", "2026-12-16")
 }
 
 func TestFullScenario(t *testing.T) { runFullScenario(t, newScene(t)) }
@@ -387,9 +375,11 @@ func TestStaleAndForeignCallbacks(t *testing.T) {
 	if !strings.Contains(s.tg.lastAnswer(), "не найден") {
 		t.Fatalf("%q", s.tg.lastAnswer())
 	}
-	s.tap(bob, "w|y|nosuch|1", 0)
-	if !strings.Contains(s.tg.lastAnswer(), "неактуальна") {
-		t.Fatalf("%q", s.tg.lastAnswer())
+	// buttons of the removed button wizard are not claimed, the shell answers that they are outdated
+	for _, data := range []string{"w|y|nosuch|1", "garbage"} {
+		if s.b.Handle(context.Background(), telegram.Update{CallbackQuery: &telegram.CallbackQuery{ID: "x", From: bob, Data: data}}) {
+			t.Fatalf("%q was claimed", data)
+		}
 	}
 }
 
@@ -504,12 +494,17 @@ func TestLumaFailureCancelAndRestart(t *testing.T) {
 	if !s.b.State.Card(poll).Awaiting {
 		t.Fatal("the meeting stopped waiting for the link")
 	}
-	// restart: the old poll closes, a new wizard opens for the same title
+	// restart: the old poll closes, a new setup link opens the wizard for the same title
 	s.tap(ann, findBtn(s.tg.e(sm).KB, "заново"), sm)
 	waitFor(t, "old card marked", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "заново") })
 	w := s.lastEphID()
-	if !strings.Contains(s.tg.e(w).Text, "Синк команды") || findBtn(s.tg.e(w).KB, "Опубликовать") == "" {
-		t.Fatalf("new wizard: %q", s.tg.e(w).Text)
+	kb, _ := json.Marshal(s.tg.e(w).KB)
+	link := setupLink.FindStringSubmatch(string(kb))
+	if !strings.Contains(s.tg.e(w).Text, "Синк команды") || link == nil {
+		t.Fatalf("new wizard: %q %s", s.tg.e(w).Text, kb)
+	}
+	if code, out := s.miniCall(link[1], "/app/api/wizard", ann, ""); code != 200 || out["title"] != "Синк команды" {
+		t.Fatalf("the wizard does not open for the same title: %d %v", code, out)
 	}
 	if _, err := s.b.TFM.GetPoll(context.Background(), 1, poll); err != nil {
 		t.Fatal(err)

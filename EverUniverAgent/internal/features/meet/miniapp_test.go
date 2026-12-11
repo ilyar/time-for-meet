@@ -156,6 +156,9 @@ func TestMeetCreatedInTheMiniApp(t *testing.T) {
 	if code, out := call("/app/api/wizard", ann, ""); code != 200 || out["title"] != "Sync" {
 		t.Fatalf("%d %v", code, out)
 	}
+	if code, _ := call("/app/api/create", ann, `{"title":"Sync","dur":60,"days":[],"preset":"f","deadline":0,"tz":"Asia/Tokyo"}`); code != 422 {
+		t.Fatalf("a meeting without days must be refused: %d", code)
+	}
 	// 2026-12-14 10:00 UTC is 19:00 in Tokyo, so the zone of the device decides which hours exist today
 	body := `{"title":"Sync","dur":60,"days":["2026-12-15","2026-12-16"],"preset":"f","deadline":24,"tz":"Asia/Tokyo"}`
 	if code, out := call("/app/api/create", ann, body); code != 200 {
@@ -199,5 +202,14 @@ func TestDeviceZoneFallsBackToOffset(t *testing.T) {
 				t.Errorf("%q is not a zone Go can load", got)
 			}
 		}
+	}
+}
+
+// without the Mini App there is no wizard, /meet says so instead of falling back to buttons
+func TestMeetWithoutMiniApp(t *testing.T) {
+	s := newScene(t)
+	s.text(ann, "/meet Sync")
+	if len(s.tg.sent) != 1 || len(s.tg.sent[0].Keyboard) != 0 || !strings.Contains(s.tg.sent[0].Text, "недоступно") {
+		t.Fatalf("%+v", s.tg.sent)
 	}
 }

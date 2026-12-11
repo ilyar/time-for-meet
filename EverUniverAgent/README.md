@@ -50,7 +50,7 @@ A callback of a feature needs a prefix that no other feature uses
 | `SERVICE_URL` and `SERVICE_SECRET` | HTTP address and bearer token, an alternative to the bot-to-bot link for local runs | none |
 | `DB` | Reindexer database of the state | `builtin:///data/agent` |
 | `ADDR` | listen address of the HTTP routes | `:8081` |
-| `APP_LINK` | direct link of the Mini App `https://t.me/<bot>/<app>`, empty hides the calendar button | none |
+| `APP_LINK` | direct link of the Mini App `https://t.me/<bot>/<app>`, required for `/meet` | none |
 | `APP_ORIGIN` | origin of the page when it is hosted elsewhere, for CORS | none |
 
 Both bots need Bot-to-Bot Communication Mode in BotFather
@@ -73,7 +73,7 @@ The wizard in the Mini App asks for the title, the duration, the days, the hours
 
 The bot posts the card of the poll in the group when the organizer publishes
 
-Without `APP_LINK` a short wizard in an ephemeral message is the development fallback, it uses `UTC` and says so, because it has no device to read a zone from
+Without `APP_LINK` the command answers that setting up meetings is not available, there is no wizard made of buttons
 
 ## Time zone
 
