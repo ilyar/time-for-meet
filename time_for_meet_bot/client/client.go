@@ -180,3 +180,21 @@ func (c *Client) ListOpen(ctx context.Context, user int64, organizer int64) ([]*
 func (c *Client) DeleteMe(ctx context.Context, user int64) error {
 	return c.do(ctx, user, "DELETE", "/v1/users/me", nil, true, "", nil)
 }
+
+// SetMeta stores opaque client text next to a poll, the organizer only. A repeat states the same text, so it is safe
+func (c *Client) SetMeta(ctx context.Context, user int64, id, meta string) (*api.Poll, error) {
+	var p api.Poll
+	return &p, c.do(ctx, user, "PUT", "/v1/polls/"+id+"/meta", api.MetaInput{Meta: meta}, true, "", &p)
+}
+
+// Settings returns the opaque client text of a user, empty when none is stored
+func (c *Client) Settings(ctx context.Context, user int64) (string, error) {
+	var s api.Settings
+	err := c.do(ctx, user, "GET", "/v1/users/me/settings", nil, true, "", &s)
+	return s.Value, err
+}
+
+// PutSettings stores the opaque client text of a user, an empty value removes it
+func (c *Client) PutSettings(ctx context.Context, user int64, value string) error {
+	return c.do(ctx, user, "PUT", "/v1/users/me/settings", api.Settings{Value: value}, true, "", nil)
+}

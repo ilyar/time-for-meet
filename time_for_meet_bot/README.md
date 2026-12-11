@@ -33,6 +33,15 @@ Other programs use it through an HTTP API or through Telegram, where a client bo
 | `internal/store/memory` | store for tests and development |
 | `internal/store/reindexdb` | store on the embedded Reindexer database |
 
+## Client fields
+
+A client keeps its own small state in the service so that it needs no database
+
+- poll meta: `PUT /v1/polls/{id}/meta` stores opaque text of at most 2048 bytes, the organizer writes it, the poll revision does not change, the text comes back in every poll
+- user settings: `GET` and `PUT /v1/users/me/settings` hold opaque text of at most 512 bytes per user, `DELETE /v1/users/me` removes them
+
+The service never reads either text
+
 ## Configuration
 
 | Variable | Purpose | Default |

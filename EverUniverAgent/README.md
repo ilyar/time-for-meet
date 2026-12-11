@@ -27,7 +27,6 @@ The scheduling logic and its storage live in time_for_meet_bot, this bot only ta
 | `internal/i18n` | language choice and locale catalogs, every component embeds its own `locales` folder |
 | `internal/telegram` | Bot API client, update types, keyboards, ephemeral messages |
 | `internal/features/meet` | the `/meet` feature |
-| `internal/features/meet/storage` | databases of the feature behind the `meet.Persistence` interface |
 
 ## Adding a feature
 
@@ -35,7 +34,7 @@ A feature implements `app.Feature`: `Name`, `Help`, `Handle`, `Mount` and `Run`
 
 1. create a package in `internal/features`
 2. return `true` from `Handle` only for the updates that belong to the feature, the first feature that claims an update wins
-3. keep the storage of the feature behind an interface in its own package and implement it in a `storage` subpackage
+3. keep no data in the agent: store per-poll text and per-user text in time_for_meet_bot through its meta and settings calls
 4. add the feature to `Features` in `cmd/agent/main.go`
 
 A callback of a feature needs a prefix that no other feature uses
@@ -48,12 +47,15 @@ A callback of a feature needs a prefix that no other feature uses
 | `SERVICE_BOT_USERNAME` | username of the time_for_meet_bot bot | none |
 | `SERVICE_BOT_ID` | Telegram id of that bot | none |
 | `SERVICE_URL` and `SERVICE_SECRET` | HTTP address and bearer token, an alternative to the bot-to-bot link for local runs | none |
-| `DB` | Reindexer database of the state | `builtin:///data/agent` |
 | `ADDR` | listen address of the HTTP routes | `:8081` |
 | `APP_LINK` | direct link of the Mini App `https://t.me/<bot>/<app>`, required for `/meet` | none |
 | `APP_ORIGIN` | origin of the page when it is hosted elsewhere, for CORS | none |
 
 Both bots need Bot-to-Bot Communication Mode in BotFather
+
+## State
+
+The agent has no database. The group card of a poll (chat, message, thread, language, flags of the time picking) is stored as the opaque meta text of the poll in time_for_meet_bot, the saved time zone of a user as its settings text. After a restart the agent reads the cards of the open polls back from the service. Time picking screens that are not yet published live in memory only, an unfinished setup has to be opened again
 
 ## Languages
 
@@ -111,7 +113,6 @@ Fill `.env` from `.env.example` first, `compose.yml` pulls the image of the bot,
 ```sh
 go vet ./...
 go test -race ./...
-go test -tags reindexer ./...
 ```
 
 While time_for_meet_bot lives in a sibling folder, `go.mod` has a `replace` line that points to it, remove the line after the module has a tagged release

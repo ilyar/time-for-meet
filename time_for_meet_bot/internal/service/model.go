@@ -34,6 +34,9 @@ type Store interface {
 	DeleteResponse(pollID string, userID int64) error
 	ListResponses(pollID string) ([]*Response, error)
 	ListUserResponses(userID int64) ([]*Response, error)
+	GetSettings(userID int64) (string, error) // "" when absent
+	PutSettings(userID int64, value string) error
+	DeleteSettings(userID int64) error
 	GetIdem(key string) (*Idem, error)
 	PutIdem(i *Idem) error
 	DeleteExpiredIdem(now int64) error

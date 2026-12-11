@@ -51,11 +51,6 @@ func main() {
 		slog.Error("Telegram token check failed", "err", err)
 		os.Exit(1)
 	}
-	state, err := openState()
-	if err != nil {
-		slog.Error("open state", "err", err)
-		os.Exit(1)
-	}
 
 	// the link to time_for_meet_bot: Telegram messages between the two bots, or plain HTTP for local runs
 	svc := client.NewHTTP(serviceURL, secret)
@@ -67,7 +62,7 @@ func main() {
 		svc = client.New(link)
 	}
 
-	m := meet.New(tg, svc, state)
+	m := meet.New(tg, svc, meet.NewRemoteState(svc))
 	m.AppLink = os.Getenv("APP_LINK") // https://t.me/<bot>/<app> once the Mini App is created in BotFather
 	m.AppOrigin = os.Getenv("APP_ORIGIN")
 	m.BotToken = token
@@ -90,6 +85,7 @@ func main() {
 		}
 	}()
 	a.Run(ctx, tg)
+	m.State.Flush()
 	sh, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(sh)

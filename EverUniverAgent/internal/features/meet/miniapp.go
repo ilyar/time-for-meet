@@ -245,7 +245,7 @@ func (m *MiniApp) createMeeting(r *http.Request, d *InitData, body []byte) (any,
 	}
 	w.Dur, w.Preset, w.Deadline, w.Days, w.TZ = in.Dur, in.Preset, in.Deadline, days, tz
 	w.Name = d.Name
-	m.Meet.State.SetTZ(d.UserID, tz)
+	m.Meet.State.SetTZ(r.Context(), d.UserID, tz)
 	if msg, ok := m.Meet.createFromWizard(r.Context(), w, loc); !ok {
 		return nil, 422, msg
 	}
@@ -286,7 +286,7 @@ func (m *MiniApp) getPoll(r *http.Request, d *InitData, _ []byte) (any, int, str
 	}
 	out := pollJSON{ID: v.ID, Title: v.Title, OrgTZ: v.TZ, Dmin: v.Dmin * 15, Slots: v.Slots, Marks: map[string]string{},
 		State: v.State, Responded: v.RespondedN, Role: v.Role, Name: d.Name}
-	if tz := m.Meet.State.TZ(d.UserID); tz != "" {
+	if tz := m.Meet.State.TZ(r.Context(), d.UserID); tz != "" {
 		out.TZ = tz
 	}
 	if v.MyResponse != nil {
@@ -323,7 +323,7 @@ func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, str
 		set = append(set, api.Mark{Start: s, Mark: mp})
 	}
 	if tz := deviceZone(in.TZ, in.OffsetMin); tz != "" {
-		m.Meet.State.SetTZ(d.UserID, tz)
+		m.Meet.State.SetTZ(r.Context(), d.UserID, tz)
 	}
 	res, err := m.Meet.TFM.Patch(r.Context(), d.UserID, d.StartParm, api.PatchInput{Name: d.Name, Set: set})
 	if err != nil {

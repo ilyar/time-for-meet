@@ -85,3 +85,52 @@ func TestClientRetriesOnlyTransientAndSafe(t *testing.T) {
 		t.Fatalf("%v calls=%d", err, calls.Load())
 	}
 }
+
+// Meta and settings are opaque to the service: stored as is, organizer only, no revision change
+func TestClientMetaAndSettings(t *testing.T) {
+	srv := httptest.NewServer(httpapi.NewServer(service.NewService(memory.New()), "sec", 0))
+	defer srv.Close()
+	c := NewHTTP(srv.URL, "sec")
+	ctx := context.Background()
+	base := int64(420000000)
+	p, err := c.CreatePoll(ctx, 1, api.CreateInput{Title: "T", TZ: "UTC", Dmin: 4, Dmax: 4, Slots: []int64{base, base + 60}, OrganizerName: "Ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err = c.Publish(ctx, 1, p.ID, "chat:1/msg:5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetMeta(ctx, 2, p.ID, "x"); !IsCode(err, "not_organizer") {
+		t.Fatalf("want not_organizer, got %v", err)
+	}
+	if _, err := c.SetMeta(ctx, 1, p.ID, string(make([]byte, api.MaxMeta+1))); !IsCode(err, "bad_request") {
+		t.Fatalf("want bad_request, got %v", err)
+	}
+	q, err := c.SetMeta(ctx, 1, p.ID, `{"k":1}`)
+	if err != nil || q.Meta != `{"k":1}` || q.Rev != p.Rev {
+		t.Fatalf("%v %+v", err, q)
+	}
+	ps, err := c.ListOpen(ctx, 1, 0)
+	if err != nil || len(ps) != 1 || ps[0].Meta != `{"k":1}` {
+		t.Fatalf("%v %+v", err, ps)
+	}
+	if v, err := c.Settings(ctx, 1); err != nil || v != "" {
+		t.Fatalf("%v %q", err, v)
+	}
+	if err := c.PutSettings(ctx, 1, "tz=Europe/Kyiv"); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Settings(ctx, 1); v != "tz=Europe/Kyiv" {
+		t.Fatalf("%q", v)
+	}
+	if v, _ := c.Settings(ctx, 2); v != "" {
+		t.Fatalf("settings leak between users: %q", v)
+	}
+	if err := c.DeleteMe(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := c.Settings(ctx, 1); v != "" {
+		t.Fatalf("settings survive user deletion: %q", v)
+	}
+}

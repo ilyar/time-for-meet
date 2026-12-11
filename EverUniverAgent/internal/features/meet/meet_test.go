@@ -130,7 +130,6 @@ func newSceneOver(t *testing.T, viaBot bool) *scene {
 	srv := httptest.NewServer(inst.Handler)
 	t.Cleanup(srv.Close)
 	s := &scene{t: t, tg: newFake(), now: time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)}
-	st := NewState()
 	svc := client.NewHTTP(srv.URL, testkit.Secret)
 	if viaBot {
 		var bt *client.BotTransport
@@ -145,7 +144,7 @@ func newSceneOver(t *testing.T, viaBot bool) *scene {
 		bt.SetGap(0)
 		svc = client.New(bt)
 	}
-	s.b = New(s.tg, svc, st)
+	s.b = New(s.tg, svc, NewRemoteState(svc))
 	s.b.Now = func() time.Time { return s.now }
 	s.b.CardDelay = 0
 	s.b.PatchDelay = 20 * time.Millisecond
@@ -228,7 +227,7 @@ var setupLink = regexp.MustCompile(`"url":"` + regexp.QuoteMeta(testAppLink) + `
 func (s *scene) createMeeting(title string, days ...string) string {
 	s.b.AppLink = testAppLink
 	known := map[string]bool{}
-	for id := range s.b.State.Cards {
+	for id := range s.b.State.cards {
 		known[id] = true
 	}
 	s.tg.sent = nil
@@ -246,7 +245,7 @@ func (s *scene) createMeeting(title string, days ...string) string {
 	if code, out := s.miniCall(m[1], "/app/api/create", ann, body); code != 200 {
 		s.t.Fatalf("create: %d %v", code, out)
 	}
-	for id := range s.b.State.Cards {
+	for id := range s.b.State.cards {
 		if !known[id] {
 			return id
 		}

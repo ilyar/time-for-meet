@@ -94,7 +94,7 @@ func TestMiniAppSaveUpdatesCard(t *testing.T) {
 		t.Fatalf("%d %v", code, m)
 	}
 	waitFor(t, "card counter", func() bool { return strings.Contains(s.tg.msg(card.MessageID).Text, "Ответили: 1") })
-	if s.b.State.TZ(bob.ID) != "Asia/Tokyo" {
+	if s.b.State.TZ(context.Background(), bob.ID) != "Asia/Tokyo" {
 		t.Fatal("device timezone not stored")
 	}
 	_, m = call("/app/api/poll", good, "")
@@ -164,11 +164,11 @@ func TestMeetCreatedInTheMiniApp(t *testing.T) {
 	if code, out := call("/app/api/create", ann, body); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	if s.b.State.TZ(ann.ID) != "Asia/Tokyo" {
+	if s.b.State.TZ(context.Background(), ann.ID) != "Asia/Tokyo" {
 		t.Fatal("device zone not stored")
 	}
 	var card *Card
-	for _, c := range s.b.State.Cards {
+	for _, c := range s.b.State.cards {
 		card = c
 	}
 	if card == nil || card.OrganizerID != ann.ID {
@@ -211,5 +211,39 @@ func TestMeetWithoutMiniApp(t *testing.T) {
 	s.text(ann, "/meet Sync")
 	if len(s.tg.sent) != 1 || len(s.tg.sent[0].Keyboard) != 0 || !strings.Contains(s.tg.sent[0].Text, "недоступно") {
 		t.Fatalf("%+v", s.tg.sent)
+	}
+}
+
+// The agent keeps no database: a new State reads the cards back from the poll meta of the service
+func TestCardsSurviveRestartThroughServiceMeta(t *testing.T) {
+	s := newScene(t)
+	poll := s.publishPoll()
+	card := s.b.State.Card(poll)
+	card.Awaiting, card.PropStart, card.PropDur, card.Notified = true, 123, 60, true
+	s.b.State.PutCard(card)
+	s.b.State.SetTZ(context.Background(), ann.ID, "Europe/Berlin")
+	s.b.State.Flush()
+
+	fresh := NewRemoteState(s.b.TFM)
+	if fresh.Card(poll) != nil {
+		t.Fatal("a fresh state must be empty")
+	}
+	if err := fresh.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := fresh.Card(poll)
+	if got == nil || got.ChatID != card.ChatID || got.MessageID != card.MessageID || got.OrganizerID != ann.ID ||
+		!got.Awaiting || got.PropStart != 123 || got.PropDur != 60 || !got.Notified || got.Lang != card.Lang || got.Title != card.Title {
+		t.Fatalf("card lost: %+v want %+v", got, card)
+	}
+	if tz := fresh.TZ(context.Background(), ann.ID); tz != "Europe/Berlin" {
+		t.Fatalf("zone lost: %q", tz)
+	}
+	fresh.MigrateChat(card.ChatID, -777)
+	fresh.Flush()
+	again := NewRemoteState(s.b.TFM)
+	_ = again.Load(context.Background())
+	if c := again.Card(poll); c == nil || c.ChatID != -777 {
+		t.Fatalf("migration not stored: %+v", c)
 	}
 }

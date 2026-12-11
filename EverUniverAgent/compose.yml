@@ -10,8 +10,6 @@ services:
       SERVICE_BOT_ID: ${SERVICE_BOT_ID:?set the Telegram id of the time_for_meet_bot bot}
       APP_LINK: ${APP_LINK:-}
       APP_ORIGIN: ${APP_ORIGIN:-}
-    volumes:
-      - data:/data
     restart: unless-stopped
   https:
     profiles: [https]
@@ -22,5 +20,4 @@ services:
       - caddy:/data
     restart: unless-stopped
 volumes:
-  data:
   caddy:

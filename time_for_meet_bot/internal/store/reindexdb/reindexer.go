@@ -32,9 +32,15 @@ type pollRec struct {
 	HasFinal      bool    `json:"has_final"`
 	FinalStart    int64   `json:"final_start"`
 	FinalDur      int64   `json:"final_dur"`
+	Meta          string  `json:"meta"`
 	Rev           int64   `json:"rev"`
 	CreatedAt     int64   `json:"created_at"`
 	UpdatedAt     int64   `json:"updated_at"`
+}
+
+type prefRec struct {
+	UserID int64  `json:"user_id" reindex:"user_id,,pk"`
+	Value  string `json:"value"`
 }
 
 type respRec struct {
@@ -60,6 +66,7 @@ const (
 	nsPolls     = "polls"
 	nsResponses = "responses"
 	nsIdem      = "idempotency"
+	nsSettings  = "settings"
 )
 
 // Store keeps data in an embedded (builtin) Reindexer database
@@ -71,7 +78,7 @@ func Open(dsn string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	for ns, t := range map[string]any{nsPolls: pollRec{}, nsResponses: respRec{}, nsIdem: idemRec{}} {
+	for ns, t := range map[string]any{nsPolls: pollRec{}, nsResponses: respRec{}, nsIdem: idemRec{}, nsSettings: prefRec{}} {
 		if err := db.OpenNamespace(ns, reindexer.DefaultNamespaceOptions(), t); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("open namespace %s: %w", ns, err)
@@ -86,7 +93,7 @@ func toPoll(r *pollRec) *service.Poll {
 	p := &service.Poll{ID: r.ID, OrganizerID: r.OrganizerID, OrganizerName: r.OrganizerName, Ref: r.Ref, Title: r.Title,
 		Agenda: r.Agenda, TZ: r.TZ, Dmin: r.Dmin, Dmax: r.Dmax, SlotStep: r.SlotStep, Align: r.Align,
 		Slots: r.Slots, State: r.State, Deadline: r.Deadline, Reveal: r.Reveal, Ranking: r.Ranking,
-		Rev: r.Rev, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
+		Meta: r.Meta, Rev: r.Rev, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt}
 	if r.HasFinal {
 		p.Final = &api.Final{Start: r.FinalStart, Dur: r.FinalDur}
 	}
@@ -105,7 +112,7 @@ func (s *Store) PutPoll(p *service.Poll) error {
 	r := &pollRec{ID: p.ID, OrganizerID: p.OrganizerID, OrganizerName: p.OrganizerName, Ref: p.Ref, Title: p.Title,
 		Agenda: p.Agenda, TZ: p.TZ, Dmin: p.Dmin, Dmax: p.Dmax, SlotStep: p.SlotStep, Align: p.Align,
 		Slots: p.Slots, State: p.State, Deadline: p.Deadline, Reveal: p.Reveal, Ranking: p.Ranking,
-		Rev: p.Rev, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
+		Meta: p.Meta, Rev: p.Rev, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}
 	if p.Final != nil {
 		r.HasFinal, r.FinalStart, r.FinalDur = true, p.Final.Start, p.Final.Dur
 	}
@@ -183,5 +190,22 @@ func (s *Store) PutIdem(i *service.Idem) error {
 
 func (s *Store) DeleteExpiredIdem(now int64) error {
 	_, err := s.db.Query(nsIdem).WhereInt64("expires_at", reindexer.LE, now).Delete()
+	return err
+}
+
+func (s *Store) GetSettings(userID int64) (string, error) {
+	it, ok := s.db.Query(nsSettings).WhereInt64("user_id", reindexer.EQ, userID).Get()
+	if !ok {
+		return "", nil
+	}
+	return it.(*prefRec).Value, nil
+}
+
+func (s *Store) PutSettings(userID int64, value string) error {
+	return s.db.Upsert(nsSettings, &prefRec{UserID: userID, Value: value})
+}
+
+func (s *Store) DeleteSettings(userID int64) error {
+	_, err := s.db.Query(nsSettings).WhereInt64("user_id", reindexer.EQ, userID).Delete()
 	return err
 }

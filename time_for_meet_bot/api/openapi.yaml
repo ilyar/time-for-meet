@@ -175,6 +175,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /v1/polls/{id}/meta:
+    put:
+      operationId: setPollMeta
+      summary: Organizer stores opaque client text next to the poll, the poll revision does not change
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [meta]
+              properties:
+                meta: { type: string, maxLength: 2048, description: 'at most 2048 bytes, returned as is in the poll' }
+      responses:
+        '200': { description: stored, content: { application/json: { schema: { $ref: '#/components/schemas/Poll' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/users/me/settings:
+    get:
+      operationId: getSettings
+      summary: Opaque client text of the acting user
+      parameters:
+        - $ref: '#/components/parameters/ActingUser'
+      responses:
+        '200': { description: stored text, empty when none, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+    put:
+      operationId: putSettings
+      summary: Store opaque client text of the acting user, an empty value removes it
+      parameters:
+        - $ref: '#/components/parameters/ActingUser'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Settings' }
+      responses:
+        '200': { description: stored, content: { application/json: { schema: { $ref: '#/components/schemas/Settings' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
   /v1/users/me:
     delete:
       operationId: deleteMe
@@ -228,6 +270,11 @@ components:
         deadline: { type: integer, format: int64, description: 'Unix seconds, 0 means none' }
         reveal: { $ref: '#/components/schemas/Reveal' }
         organizer_name: { type: string, maxLength: 64 }
+    Settings:
+      type: object
+      required: [value]
+      properties:
+        value: { type: string, maxLength: 512, description: at most 512 bytes }
     Poll:
       type: object
       required: [id, state, rev, title, tz, dmin, dmax, slot_step, align, slots, reveal, organizer_id]
@@ -238,6 +285,7 @@ components:
         organizer_id: { type: integer, format: int64 }
         organizer_name: { type: string }
         ref: { type: string }
+        meta: { type: string, description: opaque client text, see setPollMeta }
         title: { type: string }
         agenda: { type: string }
         tz: { type: string }

@@ -79,6 +79,26 @@ func NewServer(svc *service.Service, secret string, rate float64) *Server {
 		p, err := s.svc.Cancel(u, r.PathValue("id"))
 		reply(w, 200, p, err)
 	})
+	s.route("PUT /v1/polls/{id}/meta", true, func(w http.ResponseWriter, r *http.Request, u int64) {
+		var in api.MetaInput
+		if !decode(w, r, &in) {
+			return
+		}
+		p, err := s.svc.SetMeta(u, r.PathValue("id"), in.Meta)
+		reply(w, 200, p, err)
+	})
+	s.route("GET /v1/users/me/settings", true, func(w http.ResponseWriter, r *http.Request, u int64) {
+		v, err := s.svc.GetSettings(u)
+		reply(w, 200, v, err)
+	})
+	s.route("PUT /v1/users/me/settings", true, func(w http.ResponseWriter, r *http.Request, u int64) {
+		var in api.Settings
+		if !decode(w, r, &in) {
+			return
+		}
+		v, err := s.svc.PutSettings(u, in.Value)
+		reply(w, 200, v, err)
+	})
 	s.route("DELETE /v1/users/me", true, func(w http.ResponseWriter, r *http.Request, u int64) {
 		if err := s.svc.DeleteUser(u); err != nil {
 			writeErr(w, err)

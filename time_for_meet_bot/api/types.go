@@ -39,6 +39,24 @@ type Mark struct {
 	Mark  *string `json:"mark"`
 }
 
+// Limits of the opaque client fields, in bytes
+const (
+	MaxMeta     = 2048
+	MaxSettings = 512
+)
+
+// MetaInput is the body of PUT /v1/polls/{id}/meta. The service stores the text and returns it in the poll
+// without reading it, so a client can keep its own per-poll state here. Only the organizer writes it, and a
+// write does not change the poll revision
+type MetaInput struct {
+	Meta string `json:"meta"`
+}
+
+// Settings is the body of GET and PUT /v1/users/me/settings, opaque text that a client keeps per user
+type Settings struct {
+	Value string `json:"value"`
+}
+
 type PatchInput struct {
 	Name string `json:"name"`
 	Set  []Mark `json:"set"`
@@ -116,9 +134,11 @@ type Poll struct {
 	Reveal        string  `json:"reveal"`
 	Ranking       string  `json:"-"`
 	Final         *Final  `json:"final,omitempty"`
-	Rev           int64   `json:"rev"`
-	CreatedAt     int64   `json:"-"`
-	UpdatedAt     int64   `json:"-"`
+	// Meta is opaque text that the client keeps next to the poll, see MetaInput
+	Meta      string `json:"meta,omitempty"`
+	Rev       int64  `json:"rev"`
+	CreatedAt int64  `json:"-"`
+	UpdatedAt int64  `json:"-"`
 }
 
 // Final is the agreed time

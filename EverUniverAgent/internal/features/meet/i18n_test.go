@@ -1,6 +1,7 @@
 package meet
 
 import (
+	"context"
 	"regexp"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestCardUsesOrganizerLanguageAndPickerTheUserOne(t *testing.T) {
 	if !strings.Contains(e.Text, "Показано пояс організатора") {
 		t.Fatalf("the organizer zone must be labeled while the own zone is unknown: %q", e.Text)
 	}
-	s.b.State.SetTZ(eve.ID, "Asia/Tokyo") // the Mini App read the device zone
+	s.b.State.SetTZ(context.Background(), eve.ID, "Asia/Tokyo") // the Mini App read the device zone
 	s.tap(eve, Callback{poll, OpOpen, ""}.Encode(), 0)
 	if e2 := s.tg.e(s.lastEphID()); !strings.Contains(e2.Text, "Asia/Tokyo") || strings.Contains(e2.Text, "Показано пояс організатора") {
 		t.Fatalf("own zone not used: %q", e2.Text)

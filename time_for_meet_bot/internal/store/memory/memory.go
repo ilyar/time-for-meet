@@ -12,10 +12,11 @@ type Store struct {
 	polls map[string]*service.Poll
 	resp  map[string]*service.Response
 	idem  map[string]*service.Idem
+	prefs map[int64]string
 }
 
 func New() *Store {
-	return &Store{polls: map[string]*service.Poll{}, resp: map[string]*service.Response{}, idem: map[string]*service.Idem{}}
+	return &Store{polls: map[string]*service.Poll{}, resp: map[string]*service.Response{}, idem: map[string]*service.Idem{}, prefs: map[int64]string{}}
 }
 
 func cp[T any](v *T) *T {
@@ -148,3 +149,23 @@ func (m *Store) DeleteExpiredIdem(now int64) error {
 }
 
 func (m *Store) Close() error { return nil }
+
+func (m *Store) GetSettings(userID int64) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.prefs[userID], nil
+}
+
+func (m *Store) PutSettings(userID int64, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.prefs[userID] = value
+	return nil
+}
+
+func (m *Store) DeleteSettings(userID int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.prefs, userID)
+	return nil
+}

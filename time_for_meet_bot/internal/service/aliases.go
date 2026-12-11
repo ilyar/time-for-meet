@@ -18,6 +18,8 @@ type (
 	Poll             = api.Poll
 	Final            = api.Final
 	Error            = api.Error
+	MetaInput        = api.MetaInput
+	Settings         = api.Settings
 )
 
 const (

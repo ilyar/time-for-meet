@@ -6,6 +6,7 @@ import (
 	"encoding/base32"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/ever-guild/time_for_meet_bot/api"
 	"sort"
 	"strings"
 	"sync"
@@ -192,6 +193,46 @@ func (s *Service) Publish(actor int64, id, ref string) (*Poll, error) {
 	}
 	p.State, p.Ref = StateOpen, ref
 	return p, s.touch(p)
+}
+
+// SetMeta stores the opaque client text of a poll. It does not change the revision
+func (s *Service) SetMeta(actor int64, id, meta string) (*Poll, error) {
+	if len(meta) > api.MaxMeta {
+		return nil, errBadRequest("meta must be at most 2048 bytes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.loadVisible(id, actor)
+	if err != nil {
+		return nil, err
+	}
+	if p.OrganizerID != actor {
+		return nil, errNotOrganizer()
+	}
+	p.Meta = meta
+	p.UpdatedAt = s.Now().Unix()
+	return p, s.store.PutPoll(p)
+}
+
+// GetSettings returns the opaque client text of a user
+func (s *Service) GetSettings(actor int64) (*Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, err := s.store.GetSettings(actor)
+	return &Settings{Value: v}, err
+}
+
+// PutSettings stores the opaque client text of a user, an empty value removes it
+func (s *Service) PutSettings(actor int64, value string) (*Settings, error) {
+	if len(value) > api.MaxSettings {
+		return nil, errBadRequest("settings must be at most 512 bytes")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if value == "" {
+		return &Settings{}, s.store.DeleteSettings(actor)
+	}
+	return &Settings{Value: value}, s.store.PutSettings(actor, value)
 }
 
 // closedReason returns why responses cannot change, or "" when the poll accepts them
@@ -567,6 +608,9 @@ func (s *Service) DeleteUser(actor int64) error {
 				return err
 			}
 		}
+	}
+	if err := s.store.DeleteSettings(actor); err != nil {
+		return err
 	}
 	rs, err := s.store.ListUserResponses(actor)
 	if err != nil {

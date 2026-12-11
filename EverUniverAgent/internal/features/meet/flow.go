@@ -143,7 +143,7 @@ func (b *Feature) loadPicker(ctx context.Context, q *telegram.CallbackQuery, c C
 		return nil, false
 	}
 	p := &picker{lang: langOf(q.From), poll: PickerPoll{Lang: langOf(q.From), ID: v.ID, Slots: v.Slots, SlotStep: v.SlotStep}, title: v.Title, pollT: v.TZ, dur: v.Dmin * 15, marks: Marks{}}
-	p.tz = b.State.TZ(q.From.ID)
+	p.tz = b.State.TZ(ctx, q.From.ID)
 	p.tzKnown = p.tz != ""
 	if p.tz == "" {
 		p.tz = v.TZ
@@ -569,11 +569,12 @@ func (b *Feature) RunScheduler(ctx context.Context, every time.Duration) {
 }
 
 func (b *Feature) CheckDeadlines(ctx context.Context) {
-	polls, err := b.TFM.ListOpen(ctx, 1, 0)
+	polls, err := b.TFM.ListOpen(ctx, scanUser, 0)
 	if err != nil {
 		slog.Warn("scheduler: list", "err", err)
 		return
 	}
+	b.State.Adopt(polls) // after a restart the cards come back from the poll meta
 	for _, p := range polls {
 		if p.Deadline == 0 || b.Now().Unix() < p.Deadline {
 			continue
