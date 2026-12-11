@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -44,7 +46,7 @@ func (t *Telegram) call(ctx context.Context, method string, params any, out any)
 func (t *Telegram) do(req *http.Request, out any) error {
 	resp, err := t.HTTP.Do(req)
 	if err != nil {
-		return err
+		return scrub(err, t.Token)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
@@ -235,4 +237,12 @@ func (e *APIError) RetryAfterSeconds() int { return e.RetryAfter }
 // SendText sends a plain text message to a chat given by id or by "@username" (bot-to-bot in private).
 func (t *Telegram) SendText(ctx context.Context, chat any, text string) error {
 	return t.call(ctx, "sendMessage", map[string]any{"chat_id": chat, "text": text}, nil)
+}
+
+// scrub removes the bot token from a transport error: net/http puts the full URL, token included, into it.
+func scrub(err error, token string) error {
+	if token == "" {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), token, "***"))
 }

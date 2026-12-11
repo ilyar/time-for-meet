@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -45,8 +47,8 @@ func (c *TGClient) call(ctx context.Context, method string, params, out any) err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return err
+	if err != nil { // net/http puts the full URL, token included, into its errors
+		return errors.New(strings.ReplaceAll(err.Error(), c.Token, "***"))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
