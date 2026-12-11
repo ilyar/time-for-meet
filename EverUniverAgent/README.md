@@ -52,7 +52,6 @@ A callback of a feature needs a prefix that no other feature uses
 | `ADDR` | listen address of the HTTP routes | `:8081` |
 | `APP_LINK` | direct link of the Mini App `https://t.me/<bot>/<app>`, empty hides the calendar button | none |
 | `APP_ORIGIN` | origin of the page when it is hosted elsewhere, for CORS | none |
-| `DEFAULT_TZ` | zone shown to an organizer whose device zone is not known yet, always labeled in the wizard | `UTC` |
 
 Both bots need Bot-to-Bot Communication Mode in BotFather
 
@@ -66,6 +65,16 @@ Texts live in `locales/en.json`, `ru.json` and `uk.json` next to the code that u
 
 To add a language, add it to `i18n.Langs` and put a file with all keys into every `locales` folder
 
+## Creating a meeting
+
+With `APP_LINK` set, `/meet Title` in a group answers with a button that opens the Mini App through a direct link, `https://t.me/<bot>/<app>?startapp=w_<id>`, the id binds the link to the chat and to the organizer, nobody else can use it
+
+The wizard in the Mini App asks for the title, the duration, the days, the hours and the deadline, the time zone is read from the device, so the organizer is never asked for it
+
+The bot posts the card of the poll in the group when the organizer publishes
+
+Without `APP_LINK` a short wizard in an ephemeral message is the development fallback, it uses `UTC` and says so, because it has no device to read a zone from
+
 ## Time zone
 
 Nobody is asked for a time zone, the Mini App reads it from the device with `Intl` and stores it for the user
@@ -74,8 +83,7 @@ When `Intl` gives no zone or an unknown one, the page sends the offset from UTC 
 
 All times of a poll are minutes since the UTC epoch, the zone only changes how they are shown
 
-- a participant who has not opened the Mini App yet sees the time zone of the organizer, labeled in the private screen
-- an organizer without a stored zone gets `DEFAULT_TZ` in the wizard with a hint and the button to detect the zone, the button opens the Mini App with the start parameter `tz`, which stores the zone and closes, then the organizer taps Refresh
+A participant who has not opened the Mini App yet sees the time zone of the organizer in the private screen, labeled as such
 
 ## Mini App
 
@@ -113,5 +121,4 @@ The tests use `testkit` of time_for_meet_bot as the service and a fake Telegram
 ## Open questions
 
 - the default of the service `reveal=organizer` hides the summary from participants
-- the first poll of an organizer who never opened the Mini App uses `DEFAULT_TZ` unless they detect the zone first
 - tasks not done yet: events for subscribers, the widget in private chats, a Telegram webhook, a reminder and a hint to shift the time by an hour

@@ -27,8 +27,6 @@ type Feature struct {
 	CardDelay time.Duration
 	// AppLink is the direct Mini App link https://t.me/<bot>/<app>; empty hides the calendar button
 	AppLink string
-	// DefaultTZ is the zone used for an organizer whose device zone is not known yet
-	DefaultTZ string
 	// BotToken validates the Mini App init data, empty disables the Mini App API
 	BotToken string
 	// AppOrigin is the origin of a separately hosted Mini App page allowed to call the API
@@ -44,7 +42,7 @@ type Feature struct {
 }
 
 func New(tg telegram.API, c *client.Client, st *State) *Feature {
-	return &Feature{TG: tg, TFM: c, State: st, Now: time.Now, DefaultTZ: "UTC", CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
+	return &Feature{TG: tg, TFM: c, State: st, Now: time.Now, CardDelay: 3 * time.Second, PatchDelay: 800 * time.Millisecond,
 		wizards: map[string]*wizard{}, pickers: map[string]*picker{}, locks: map[string]*sync.Mutex{}, edits: map[string]*cardEdit{}}
 }
 
@@ -132,7 +130,12 @@ func (b *Feature) onMessage(ctx context.Context, m *telegram.Message) bool {
 		b.mu.Lock()
 		b.wizards[w.ID] = w
 		b.mu.Unlock()
-		kb := telegram.Keyboard{{{Text: tm(m, "meet.setupbtn"), Data: "w|s|" + w.ID}}}
+		// with the Mini App the wizard opens there, so the zone of the organizer comes from the device
+		setup := "w|s|" + w.ID
+		if b.AppLink != "" {
+			setup = telegram.URLPrefix + b.AppLink + "?startapp=w_" + w.ID
+		}
+		kb := telegram.Keyboard{{{Text: tm(m, "meet.setupbtn"), Data: setup}}}
 		_, err := b.TG.Send(ctx, telegram.SendParams{ChatID: m.Chat.ID, ThreadID: m.ThreadID, ReplyTo: m.MessageID,
 			Text: tm(m, "meet.prompt", title, w.Name), Keyboard: kb})
 		if err != nil {

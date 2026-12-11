@@ -141,9 +141,6 @@ func (b *Feature) wizardKeyboard(w *wizard, loc *time.Location, now time.Time) t
 		row = append(row, telegram.Button{Text: l, Data: wcb("l", w.ID, itoa(d.H))})
 	}
 	kb = append(kb, row)
-	if !w.TZKnown && b.AppLink != "" { // the zone is read from the device in the Mini App, nobody is asked for it
-		kb = append(kb, []telegram.Button{{Text: tt(w.Lang, "btn.detecttz"), Data: telegram.URLPrefix + b.AppLink + "?startapp=tz"}, {Text: tt(w.Lang, "btn.refresh"), Data: wcb("t", w.ID, "")}})
-	}
 	kb = append(kb, []telegram.Button{{Text: tt(w.Lang, "btn.publish"), Data: wcb("g", w.ID, "")}})
 	return kb
 }
@@ -222,7 +219,7 @@ func (b *Feature) syncWizardTZ(w *wizard) {
 		w.TZ, w.TZKnown = tz, true
 		return
 	}
-	w.TZ, w.TZKnown = b.DefaultTZ, false
+	w.TZ, w.TZKnown = "UTC", false // the wizard without the Mini App has no device to ask
 }
 
 func (b *Feature) renderWizard(ctx context.Context, w *wizard) {
@@ -281,10 +278,22 @@ func (b *Feature) publish(ctx context.Context, q *telegram.CallbackQuery, w *wiz
 		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.needtz"), true)
 		return
 	}
+	if msg, ok := b.createFromWizard(ctx, w, loc); !ok {
+		_ = b.TG.Answer(ctx, q.ID, msg, true)
+		return
+	}
+	_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.published"), false)
+	if err := b.TG.EditEphemeralText(ctx, w.ChatID, w.Organizer, w.EphID, tt(w.Lang, "wiz.publishedtext"), nil); err != nil && !isNotModified(err) {
+		slog.Warn("close wizard", "err", err)
+	}
+}
+
+// createFromWizard creates the poll of a wizard, posts the card in the group and publishes the poll
+// On a refusal it returns the text for the user and false
+func (b *Feature) createFromWizard(ctx context.Context, w *wizard, loc *time.Location) (string, bool) {
 	slots := wizardSlots(w, loc, b.Now())
 	if len(slots) == 0 {
-		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.needdays"), true)
-		return
+		return tt(w.Lang, "wiz.needdays"), false
 	}
 	in := api.CreateInput{Title: w.Title, TZ: w.TZ, Dmin: w.Dur / 15, Dmax: w.Dur / 15, SlotStep: 60, Align: 30,
 		Slots: slots, Reveal: api.RevealOrganizer, OrganizerName: w.Name}
@@ -294,28 +303,22 @@ func (b *Feature) publish(ctx context.Context, q *telegram.CallbackQuery, w *wiz
 	p, err := b.TFM.CreatePoll(ctx, w.Organizer, in)
 	if err != nil {
 		slog.Error("create poll", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(w.Lang, err), true)
-		return
+		return tfmMessage(w.Lang, err), false
 	}
 	card := &Card{Lang: w.Lang, PollID: p.ID, ChatID: w.ChatID, ThreadID: w.ThreadID, OrganizerID: w.Organizer, Title: w.Title}
 	s, err := b.TG.Send(ctx, telegram.SendParams{ChatID: w.ChatID, ThreadID: w.ThreadID, Text: b.cardText(w.Lang, p, 0), Keyboard: b.cardKeyboard(w.Lang, p.ID)})
 	if err != nil {
 		slog.Error("send card", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.publishfail"), true)
-		return
+		return tt(w.Lang, "wiz.publishfail"), false
 	}
 	card.MessageID = s.MessageID
 	if _, err := b.TFM.Publish(ctx, w.Organizer, p.ID, fmt.Sprintf("chat:%d/msg:%d", w.ChatID, s.MessageID)); err != nil {
 		slog.Error("publish poll", "err", err)
-		_ = b.TG.Answer(ctx, q.ID, tfmMessage(w.Lang, err), true)
-		return
+		return tfmMessage(w.Lang, err), false
 	}
 	b.State.PutCard(card)
 	w.Published = true
-	_ = b.TG.Answer(ctx, q.ID, tq(q, "wiz.published"), false)
-	if err := b.TG.EditEphemeralText(ctx, w.ChatID, w.Organizer, w.EphID, tt(w.Lang, "wiz.publishedtext"), nil); err != nil && !isNotModified(err) {
-		slog.Warn("close wizard", "err", err)
-	}
+	return "", true
 }
 
 func (b *Feature) cardKeyboard(lang i18n.Lang, poll string) telegram.Keyboard {

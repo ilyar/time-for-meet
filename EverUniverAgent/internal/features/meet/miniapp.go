@@ -115,7 +115,8 @@ func (m *MiniApp) Mount(mux *http.ServeMux) {
 	mux.HandleFunc("OPTIONS /app/api/{op}", func(w http.ResponseWriter, r *http.Request) { m.cors(w, r); w.WriteHeader(204) })
 	mux.HandleFunc("POST /app/api/poll", m.api(m.getPoll))
 	mux.HandleFunc("POST /app/api/save", m.api(m.save))
-	mux.HandleFunc("POST /app/api/tz", m.api(m.setTZ))
+	mux.HandleFunc("POST /app/api/wizard", m.api(m.openWizard))
+	mux.HandleFunc("POST /app/api/create", m.api(m.createMeeting))
 }
 
 func (m *MiniApp) cors(w http.ResponseWriter, r *http.Request) {
@@ -164,21 +165,101 @@ func (m *MiniApp) api(fn apiFn) http.HandlerFunc {
 	}
 }
 
-// setTZ stores the zone of the device, the Mini App sends it without asking the user
-func (m *MiniApp) setTZ(_ *http.Request, d *InitData, body []byte) (any, int, string) {
+// wizardParam is the start parameter of a link that opens the wizard of a meeting, w_<wizard id>
+func wizardParam(sp string) (string, bool) {
+	id, ok := strings.CutPrefix(sp, "w_")
+	return id, ok && id != ""
+}
+
+// openWizard returns what the page needs to show the wizard, only the organizer who typed /meet may open it
+func (m *MiniApp) openWizard(_ *http.Request, d *InitData, _ []byte) (any, int, string) {
+	w, msg := m.wizardFor(d)
+	if msg != "" {
+		return nil, 404, msg
+	}
+	return map[string]any{"title": w.Title}, 200, ""
+}
+
+func (m *MiniApp) wizardFor(d *InitData) (*wizard, string) {
+	id, ok := wizardParam(d.StartParm)
+	if !ok {
+		return nil, tt(d.Lang, "app.err.nopoll")
+	}
+	w := m.Meet.wiz(id)
+	if w == nil || w.Published {
+		return nil, tt(d.Lang, "wiz.stale")
+	}
+	if w.Organizer != d.UserID {
+		return nil, tt(d.Lang, "wiz.configuring", w.Name)
+	}
+	return w, ""
+}
+
+// createMeeting takes the choices of the organizer and the zone of the device, creates the poll and posts the card
+func (m *MiniApp) createMeeting(r *http.Request, d *InitData, body []byte) (any, int, string) {
 	var in struct {
-		TZ        string `json:"tz"`
-		OffsetMin *int   `json:"offset_min"`
+		Title     string   `json:"title"`
+		Dur       int      `json:"dur"`
+		Days      []string `json:"days"` // local dates of the device, 2026-12-14
+		Preset    string   `json:"preset"`
+		Deadline  int      `json:"deadline"` // hours
+		TZ        string   `json:"tz"`
+		OffsetMin *int     `json:"offset_min"`
 	}
 	if json.Unmarshal(body, &in) != nil {
 		return nil, 400, tt(d.Lang, "app.err.bad")
 	}
+	w, msg := m.wizardFor(d)
+	if msg != "" {
+		return nil, 404, msg
+	}
+	defer m.Meet.lock("wiz:" + w.ID)()
+	if w.Published {
+		return nil, 409, tt(d.Lang, "wiz.stale")
+	}
 	tz := deviceZone(in.TZ, in.OffsetMin)
-	if tz == "" {
+	loc, err := time.LoadLocation(tz)
+	if tz == "" || err != nil {
+		return nil, 400, tt(d.Lang, "wiz.needtz")
+	}
+	if _, ok := presets[in.Preset]; !ok || !validDuration(in.Dur) || (in.Deadline != 0 && in.Deadline != 24 && in.Deadline != 72) {
 		return nil, 400, tt(d.Lang, "app.err.bad")
 	}
+	days := map[int]bool{}
+	today := m.Meet.Now().In(loc)
+	t0 := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	for _, s := range in.Days {
+		t, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			return nil, 400, tt(d.Lang, "app.err.bad")
+		}
+		if o := int(t.Sub(t0).Hours() / 24); o >= 0 && o < 7 {
+			days[o] = true
+		}
+	}
+	if title := strings.TrimSpace(in.Title); title != "" {
+		if runes(title) > 120 {
+			title = string([]rune(title)[:120])
+		}
+		w.Title = title
+	}
+	w.Dur, w.Preset, w.Deadline, w.Days, w.TZ, w.TZKnown = in.Dur, in.Preset, in.Deadline, days, tz, true
+	w.Name = d.Name
 	m.Meet.State.SetTZ(d.UserID, tz)
-	return map[string]string{"tz": tz}, 200, ""
+	if msg, ok := m.Meet.createFromWizard(r.Context(), w, loc); !ok {
+		return nil, 422, msg
+	}
+	slog.Info("miniapp created a meeting", "wizard", w.ID, "user", d.UserID)
+	return map[string]string{"status": "published"}, 200, ""
+}
+
+func validDuration(m int) bool {
+	for _, d := range durations {
+		if d == m {
+			return true
+		}
+	}
+	return false
 }
 
 type pollJSON struct {
@@ -196,7 +277,7 @@ type pollJSON struct {
 }
 
 func (m *MiniApp) getPoll(r *http.Request, d *InitData, _ []byte) (any, int, string) {
-	if d.StartParm == "" || d.StartParm == "tz" {
+	if d.StartParm == "" {
 		return nil, 400, tt(d.Lang, "app.err.nopoll")
 	}
 	v, err := m.Meet.TFM.GetPoll(r.Context(), d.UserID, d.StartParm)

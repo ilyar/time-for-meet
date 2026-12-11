@@ -10,7 +10,6 @@ services:
       SERVICE_BOT_ID: ${SERVICE_BOT_ID:?set the Telegram id of the time_for_meet_bot bot}
       APP_LINK: ${APP_LINK:-}
       APP_ORIGIN: ${APP_ORIGIN:-}
-      DEFAULT_TZ: ${DEFAULT_TZ:-UTC}
     volumes:
       - data:/data
     restart: unless-stopped

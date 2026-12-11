@@ -19,6 +19,8 @@ td.t{color:var(--hint);font-size:12px;text-align:right;padding-right:4px;positio
 td.c{height:38px;min-width:54px;border-radius:8px;background:var(--sec);text-align:center;font-size:17px}
 td.c.na{background:transparent}
 td.c.yes{background:#2e9e4f;color:#fff}td.c.maybe{background:#e0a21b;color:#fff}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:6px 14px}.chip{border:2px solid transparent;border-radius:10px;background:var(--sec);color:var(--fg);padding:9px 12px;font-size:14px}.chip.on{border-color:var(--btn)}
+.lbl{padding:10px 14px 0;color:var(--hint);font-size:13px}#ttl{margin:6px 14px;width:calc(100% - 28px);padding:10px;border-radius:10px;border:1px solid var(--sec);background:var(--sec);color:var(--fg);font-size:16px}
 .msg{padding:12px 14px;color:var(--hint)}.err{color:#d33}
 footer{position:fixed;left:0;right:0;bottom:0;padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--sec)}
 footer button{width:100%;padding:13px;border:0;border-radius:12px;background:var(--btn);color:var(--btnfg);font-size:16px}
@@ -27,6 +29,7 @@ footer button:disabled{opacity:.5}
 <header><h1 id="title">…</h1><div class="sub" id="sub"></div></header>
 <div class="tools" id="tools" hidden>
 <button class="tool on" data-m="yes" id="t-yes"></button><button class="tool" data-m="maybe" id="t-maybe"></button><button class="tool" data-m="" id="t-none"></button></div>
+<div id="wiz" hidden></div>
 <div class="wrap"><table id="grid"></table></div>
 <div class="msg" id="msg"></div>
 <footer><button id="save" disabled></button></footer>
@@ -34,18 +37,18 @@ footer button:disabled{opacity:.5}
 const tg=window.Telegram&&Telegram.WebApp;if(tg){tg.ready();tg.expand();}
 const initData=tg?tg.initData:"";
 const I={
-en:{title_fail:"Could not open",no_init:"Open the calendar with the button under the meeting in Telegram",yes:"✅ Fits",maybe:"❓ If needed",none:"✕ Erase",save:"Save",saving:"Saving…",
+en:{w_title:"Title",w_dur:"Duration",w_days:"Days",w_hours:"Hours",w_dead:"Collect answers",w_publish:"Publish",w_done:"Published in the group",w_nodays:"Choose at least one day",m:"Morning 9–12",d:"Day 12–18",e:"Evening 18–21",f:"9–21",d30:"30 min",d60:"1 h",d120:"2 h",dl0:"No deadline",dl24:"24 h",dl72:"3 days",w_hint:"Your time zone is taken from this device: ",title_fail:"Could not open",no_init:"Open the calendar with the button under the meeting in Telegram",yes:"✅ Fits",maybe:"❓ If needed",none:"✕ Erase",save:"Save",saving:"Saving…",
  saved:"Saved. Answered: %n",saved_cant:" (you marked “can’t make it”)",closed:"Answers are closed",dur:"Duration: ",min:" min",h:" h",zone:". Time is shown in your time zone: ",org:" (the organizer has ",orgend:")",
  hint:"Choose a mode and drag a finger over the times: down a column paints several hours. “Save” sends the answer to the organizer",
- tz_saved:"Your time zone is saved: %z. Go back to the chat and tap Refresh",tz_title:"Time zone detected",unauth:"Open the calendar from Telegram again"},
-ru:{title_fail:"Не получилось открыть",no_init:"Откройте календарь по кнопке под встречей в Telegram",yes:"✅ Подходит",maybe:"❓ Если надо",none:"✕ Стереть",save:"Сохранить",saving:"Сохраняю…",
+ unauth:"Open the calendar from Telegram again"},
+ru:{w_title:"Название",w_dur:"Длительность",w_days:"Дни",w_hours:"Часы",w_dead:"Принимать ответы",w_publish:"Опубликовать",w_done:"Опубликовано в группе",w_nodays:"Выберите хотя бы один день",m:"Утро 9–12",d:"День 12–18",e:"Вечер 18–21",f:"9–21",d30:"30 мин",d60:"1 час",d120:"2 часа",dl0:"Без дедлайна",dl24:"24 ч",dl72:"3 дня",w_hint:"Часовой пояс взят с этого устройства: ",title_fail:"Не получилось открыть",no_init:"Откройте календарь по кнопке под встречей в Telegram",yes:"✅ Подходит",maybe:"❓ Если надо",none:"✕ Стереть",save:"Сохранить",saving:"Сохраняю…",
  saved:"Сохранено. Ответили: %n",saved_cant:" (вы отметили «не смогу»)",closed:"Приём ответов закрыт",dur:"Длительность: ",min:" мин",h:" ч",zone:". Время показано в вашем поясе: ",org:" (у организатора ",orgend:")",
  hint:"Выберите режим и проведите пальцем по времени: вниз по колонке закрашивается несколько часов. «Сохранить» отправит ответ организатору",
- tz_saved:"Ваш пояс сохранён: %z. Вернитесь в чат и нажмите «Обновить»",tz_title:"Пояс определён",unauth:"Откройте календарь из Telegram заново"},
-uk:{title_fail:"Не вдалося відкрити",no_init:"Відкрийте календар кнопкою під зустріччю в Telegram",yes:"✅ Підходить",maybe:"❓ Якщо треба",none:"✕ Стерти",save:"Зберегти",saving:"Зберігаю…",
+ unauth:"Откройте календарь из Telegram заново"},
+uk:{w_title:"Назва",w_dur:"Тривалість",w_days:"Дні",w_hours:"Години",w_dead:"Приймати відповіді",w_publish:"Опублікувати",w_done:"Опубліковано в групі",w_nodays:"Оберіть хоча б один день",m:"Ранок 9–12",d:"День 12–18",e:"Вечір 18–21",f:"9–21",d30:"30 хв",d60:"1 год",d120:"2 год",dl0:"Без дедлайну",dl24:"24 год",dl72:"3 дні",w_hint:"Часовий пояс взято з цього пристрою: ",title_fail:"Не вдалося відкрити",no_init:"Відкрийте календар кнопкою під зустріччю в Telegram",yes:"✅ Підходить",maybe:"❓ Якщо треба",none:"✕ Стерти",save:"Зберегти",saving:"Зберігаю…",
  saved:"Збережено. Відповіли: %n",saved_cant:" (ви позначили «не зможу»)",closed:"Прийом відповідей закрито",dur:"Тривалість: ",min:" хв",h:" год",zone:". Час показано у вашому поясі: ",org:" (в організатора ",orgend:")",
  hint:"Оберіть режим і проведіть пальцем по часу: вниз по колонці зафарбовується кілька годин. «Зберегти» надішле відповідь організатору",
- tz_saved:"Ваш пояс збережено: %z. Поверніться в чат і натисніть «Оновити»",tz_title:"Пояс визначено",unauth:"Відкрийте календар із Telegram заново"}};
+ unauth:"Відкрийте календар із Telegram заново"}};
 const code=((tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.language_code)||navigator.language||"en").toLowerCase().split("-")[0];
 const lang=I[code]?code:"en",T=I[lang];
 // the IANA zone of the device, when it is empty or unknown the offset from UTC is the fallback (getTimezoneOffset has the opposite sign)
@@ -82,12 +85,30 @@ $("save").onclick=async()=>{$("save").disabled=true;say(T.saving);
  try{const r=await api("save",{marks,tz:detected,offset_min:offMin});dirty=false;say(T.saved.replace("%n",r.responded)+(r.count?"":T.saved_cant));
   if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred("success");setTimeout(()=>tg&&tg.close(),900)}
  catch(e){say(e.message,true);$("save").disabled=false}};
+function startWizard(w){
+ document.querySelector(".wrap").hidden=true;$("save").textContent=T.w_publish;$("title").textContent="";
+ const st={dur:60,preset:"f",deadline:0,days:new Set()};
+ const base=fkey.format(shift(Date.now())).split("-").map(Number),days=[];
+ for(let o=0;o<7;o++){const u=new Date(Date.UTC(base[0],base[1]-1,base[2]+o,12));days.push({key:u.toISOString().slice(0,10),label:new Intl.DateTimeFormat(lang,{weekday:"short",day:"numeric",month:"short",timeZone:"UTC"}).format(u)})}
+ const chips=(id,items,sel,pick)=>{const el=document.createElement("div");el.className="chips";items.forEach(([v,label])=>{const b=document.createElement("button");b.className="chip"+(sel(v)?" on":"");b.textContent=label;b.onclick=()=>{pick(v);draw()};el.appendChild(b)});return el};
+ const box=$("wiz");box.hidden=false;
+ function draw(){box.innerHTML="";
+  const lab=t=>{const d=document.createElement("div");d.className="lbl";d.textContent=t;box.appendChild(d)};
+  lab(T.w_title);const inp=document.createElement("input");inp.id="ttl";inp.maxLength=120;inp.value=st.title!==undefined?st.title:w.title;inp.oninput=()=>{st.title=inp.value};box.appendChild(inp);
+  lab(T.w_dur);box.appendChild(chips("d",[[30,T.d30],[60,T.d60],[120,T.d120]],v=>v==st.dur,v=>st.dur=v));
+  lab(T.w_days);box.appendChild(chips("y",days.map(d=>[d.key,d.label]),v=>st.days.has(v),v=>st.days.has(v)?st.days.delete(v):st.days.add(v)));
+  lab(T.w_hours);box.appendChild(chips("p",["m","d","e","f"].map(k=>[k,T[k]]),v=>v==st.preset,v=>st.preset=v));
+  lab(T.w_dead);box.appendChild(chips("l",[[0,T.dl0],[24,T.dl24],[72,T.dl72]],v=>v==st.deadline,v=>st.deadline=v));
+  say(T.w_hint+(detected||"UTC"+(offMin>=0?"+":"")+offMin/60));$("save").disabled=st.days.size==0}
+ draw();
+ $("save").onclick=async()=>{$("save").disabled=true;try{
+  await api("create",{title:st.title!==undefined?st.title:w.title,dur:st.dur,days:[...st.days].sort(),preset:st.preset,deadline:st.deadline,tz:detected,offset_min:offMin});
+  say(T.w_done);if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred("success");setTimeout(()=>tg&&tg.close(),900)}catch(e){say(e.message,true);$("save").disabled=false}}}
 $("t-yes").textContent=T.yes;$("t-maybe").textContent=T.maybe;$("t-none").textContent=T.none;$("save").textContent=T.save;
 (async()=>{try{
  if(!initData)throw new Error(T.no_init);
  const sp=(tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
- if(sp==="tz"){ // only the time zone of the device is wanted, nobody is asked for it
-  await api("tz",{tz:detected,offset_min:offMin});$("title").textContent=T.tz_title;$("save").parentElement.hidden=true;say(T.tz_saved.replace("%z",detected||("UTC"+(offMin>=0?"+":"-")+Math.floor(Math.abs(offMin)/60))));setTimeout(()=>tg.close(),2500);return}
+ if(sp.startsWith("w_")){const w=await api("wizard");return startWizard(w)}
  P=await api("poll");marks=P.marks||{};
  $("title").textContent=P.title;
  $("sub").textContent=T.dur+(P.dmin>=60?(P.dmin/60)+T.h:P.dmin+T.min)+T.zone+(detected||"UTC"+(offMin>=0?"+":"")+offMin/60)+(P.org_tz!=detected?T.org+P.org_tz+T.orgend:"");

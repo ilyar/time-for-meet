@@ -7,7 +7,6 @@
  "btn.back": "Back",
  "btn.calendar": "📆 Open calendar",
  "btn.cancelmeet": "Cancel the meeting",
- "btn.detecttz": "🌍 Detect time zone",
  "btn.pick": "Pick a time",
  "btn.publish": "Publish",
  "btn.refresh": "Refresh",
@@ -102,5 +101,5 @@
  "wiz.publishfail": "Could not publish the card in the group",
  "wiz.stale": "This setup is outdated, send /meet again",
  "wiz.summary": "📅 %s\n\nDuration: %s\nDays: %s\nHours: %s\nTime zone: %s\nAnswers: %s\n\nChoose the days and tap “Publish”",
- "wiz.tzhint": "Your time zone is not known yet, %s is used. Tap “Detect time zone”, it is read from your device"
+ "wiz.tzhint": "The time zone of your device is not known, %s is used"
 }

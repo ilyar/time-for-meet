@@ -71,9 +71,6 @@ func main() {
 	m.AppLink = os.Getenv("APP_LINK") // https://t.me/<bot>/<app> once the Mini App is created in BotFather
 	m.AppOrigin = os.Getenv("APP_ORIGIN")
 	m.BotToken = token
-	if tz := os.Getenv("DEFAULT_TZ"); tz != "" {
-		m.DefaultTZ = tz // for an organizer whose device zone is not known yet, shown with a label
-	}
 	a := &app.App{TG: tg, Features: []app.Feature{m}}
 	if link != nil {
 		a.Before = func(u telegram.Update) bool { // replies of time_for_meet_bot are not chat messages

@@ -1,14 +1,17 @@
 package meet
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"github.com/EverUniver/Agent/internal/i18n"
+	"github.com/EverUniver/Agent/internal/telegram"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,23 +129,54 @@ func TestMiniAppCORS(t *testing.T) {
 	}
 }
 
-// the page sends the zone of the device, the bot never asks for it
-func TestMiniAppStoresDeviceZone(t *testing.T) {
+// /meet with the Mini App configured sends the organizer into the Mini App, which creates the meeting with the zone of the device
+func TestMeetCreatedInTheMiniApp(t *testing.T) {
 	s := newScene(t)
+	s.b.AppLink = "https://t.me/EverUniverAgent/meet"
+	s.text(ann, "/meet Sync")
+	b, _ := json.Marshal(s.tg.sent[0].Keyboard)
+	m := regexp.MustCompile(`"url":"https://t.me/EverUniverAgent/meet\?startapp=(w_[0-9a-f]+)"`).FindStringSubmatch(string(b))
+	if m == nil {
+		t.Fatalf("no Mini App link: %s", b)
+	}
 	mux := http.NewServeMux()
 	(&MiniApp{Meet: s.b, Token: "tok", MaxAge: time.Hour}).Mount(mux)
-	post := func(tz string) int {
-		r := httptest.NewRequest("POST", "/app/api/tz", strings.NewReader(`{"tz":"`+tz+`"}`))
-		r.Header.Set("Authorization", "tma "+initFor("tok", s.now, bob.ID, "Bob", "tz"))
+	call := func(path string, user telegram.User, body string) (int, map[string]any) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Authorization", "tma "+initFor("tok", s.now, user.ID, user.FirstName, m[1]))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		return w.Code
+		var out map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out
 	}
-	if post("Europe/Prague") != 200 || s.b.State.TZ(bob.ID) != "Europe/Prague" {
-		t.Fatal("zone not stored")
+	if code, _ := call("/app/api/wizard", bob, ""); code != 404 {
+		t.Fatalf("a stranger opened the wizard: %d", code)
 	}
-	if post("Not/AZone") != 400 || s.b.State.TZ(bob.ID) != "Europe/Prague" {
-		t.Fatal("a bad zone must be refused")
+	if code, out := call("/app/api/wizard", ann, ""); code != 200 || out["title"] != "Sync" {
+		t.Fatalf("%d %v", code, out)
+	}
+	// 2026-12-14 10:00 UTC is 19:00 in Tokyo, so the zone of the device decides which hours exist today
+	body := `{"title":"Sync","dur":60,"days":["2026-12-15","2026-12-16"],"preset":"f","deadline":24,"tz":"Asia/Tokyo"}`
+	if code, out := call("/app/api/create", ann, body); code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if s.b.State.TZ(ann.ID) != "Asia/Tokyo" {
+		t.Fatal("device zone not stored")
+	}
+	var card *Card
+	for _, c := range s.b.State.Cards {
+		card = c
+	}
+	if card == nil || card.OrganizerID != ann.ID {
+		t.Fatalf("no card: %+v", card)
+	}
+	v, err := s.b.TFM.GetPoll(context.Background(), ann.ID, card.PollID)
+	if err != nil || v.TZ != "Asia/Tokyo" || v.State != "open" || len(v.Slots) != 24 {
+		t.Fatalf("%v %+v", err, v)
+	}
+	if code, _ := call("/app/api/create", ann, body); code != 404 {
+		t.Fatalf("a published wizard must not be reused: %d", code)
 	}
 }
 
