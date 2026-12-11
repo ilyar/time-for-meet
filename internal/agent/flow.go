@@ -251,6 +251,10 @@ func (b *Bot) onPicker(ctx context.Context, q *CallbackQuery, c Callback) {
 		}
 		patch, toast = true, "Записал: вы не сможете"
 	case OpDone:
+		if len(p.marks) == 0 && !p.needRow {
+			_ = b.TG.Answer(ctx, q.ID, "Отметьте хотя бы одно время или нажмите «Не смогу»", true)
+			return
+		}
 		if err := b.flushLocked(ctx, c.Poll, q.From.ID, p); err != nil {
 			_ = b.TG.Answer(ctx, q.ID, tfmMessage(err), true)
 			return
@@ -631,6 +635,7 @@ func (b *Bot) flushLocked(ctx context.Context, poll string, user int64, p *picke
 		p.timer = nil
 	}
 	if !p.needRow {
+		slog.Info("flush: nothing pending", "poll", poll, "user", user)
 		return nil
 	}
 	var set []tfm.Mark
@@ -638,10 +643,13 @@ func (b *Bot) flushLocked(ctx context.Context, poll string, user int64, p *picke
 		set = append(set, tfm.Mark{Start: start, Mark: m})
 	}
 	sort.Slice(set, func(i, j int) bool { return set[i].Start < set[j].Start })
+	slog.Info("patch send", "poll", poll, "user", user, "marks", len(set))
 	if _, err := b.TFM.Patch(ctx, user, poll, tfm.PatchInput{Name: p.name, Set: set}); err != nil {
+		slog.Warn("patch failed", "poll", poll, "user", user, "err", err)
 		p.pending, p.needRow = nil, false
 		return err
 	}
+	slog.Info("patch ok", "poll", poll, "user", user)
 	p.pending, p.needRow = nil, false
 	b.touchCard(poll)
 	return nil

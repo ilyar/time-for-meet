@@ -111,6 +111,7 @@ func (s *BotServer) execute(req rpc.Request) *rpc.Response {
 	}
 	w := httptest.NewRecorder()
 	s.Handler.ServeHTTP(w, r)
+	slog.Info("bot request", "method", req.Method, "path", req.Path, "user", req.User, "status", w.Code)
 	return &rpc.Response{ID: req.ID, Status: w.Code, Body: json.RawMessage(w.Body.Bytes())}
 }
 
