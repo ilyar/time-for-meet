@@ -167,16 +167,18 @@ func (m *MiniApp) api(fn apiFn) http.HandlerFunc {
 // setTZ stores the zone of the device, the Mini App sends it without asking the user
 func (m *MiniApp) setTZ(_ *http.Request, d *InitData, body []byte) (any, int, string) {
 	var in struct {
-		TZ string `json:"tz"`
+		TZ        string `json:"tz"`
+		OffsetMin *int   `json:"offset_min"`
 	}
-	if json.Unmarshal(body, &in) != nil || in.TZ == "" {
+	if json.Unmarshal(body, &in) != nil {
 		return nil, 400, tt(d.Lang, "app.err.bad")
 	}
-	if _, err := time.LoadLocation(in.TZ); err != nil {
+	tz := deviceZone(in.TZ, in.OffsetMin)
+	if tz == "" {
 		return nil, 400, tt(d.Lang, "app.err.bad")
 	}
-	m.Meet.State.SetTZ(d.UserID, in.TZ)
-	return map[string]string{"tz": in.TZ}, 200, ""
+	m.Meet.State.SetTZ(d.UserID, tz)
+	return map[string]string{"tz": tz}, 200, ""
 }
 
 type pollJSON struct {
@@ -218,8 +220,9 @@ func (m *MiniApp) getPoll(r *http.Request, d *InitData, _ []byte) (any, int, str
 
 func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, string) {
 	var in struct {
-		Marks map[string]string `json:"marks"` // every offered slot: yes, maybe or ""
-		TZ    string            `json:"tz"`
+		Marks     map[string]string `json:"marks"` // every offered slot: yes, maybe or ""
+		TZ        string            `json:"tz"`
+		OffsetMin *int              `json:"offset_min"`
 	}
 	if json.Unmarshal(body, &in) != nil || d.StartParm == "" {
 		return nil, 400, tt(d.Lang, "app.err.bad")
@@ -238,8 +241,8 @@ func (m *MiniApp) save(r *http.Request, d *InitData, body []byte) (any, int, str
 		}
 		set = append(set, api.Mark{Start: s, Mark: mp})
 	}
-	if _, e := time.LoadLocation(in.TZ); e == nil && in.TZ != "" {
-		m.Meet.State.SetTZ(d.UserID, in.TZ)
+	if tz := deviceZone(in.TZ, in.OffsetMin); tz != "" {
+		m.Meet.State.SetTZ(d.UserID, tz)
 	}
 	res, err := m.Meet.TFM.Patch(r.Context(), d.UserID, d.StartParm, api.PatchInput{Name: d.Name, Set: set})
 	if err != nil {

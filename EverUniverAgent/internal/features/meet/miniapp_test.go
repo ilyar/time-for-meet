@@ -145,3 +145,25 @@ func TestMiniAppStoresDeviceZone(t *testing.T) {
 		t.Fatal("a bad zone must be refused")
 	}
 }
+
+// when the device gives no usable IANA zone, the offset from UTC is the fallback
+func TestDeviceZoneFallsBackToOffset(t *testing.T) {
+	n := func(v int) *int { return &v }
+	for _, c := range []struct {
+		name string
+		off  *int
+		want string
+	}{
+		{"Europe/Prague", n(60), "Europe/Prague"}, {"", n(180), "Etc/GMT-3"}, {"Not/AZone", n(-300), "Etc/GMT+5"}, {"", n(0), "UTC"},
+		{"", n(330), "Asia/Kolkata"}, {"", n(37), ""}, {"", nil, ""}, {"", n(900), ""},
+	} {
+		if got := deviceZone(c.name, c.off); got != c.want {
+			t.Errorf("%q %v: %q, want %q", c.name, c.off, got, c.want)
+		}
+		if got := deviceZone(c.name, c.off); got != "" {
+			if _, err := time.LoadLocation(got); err != nil {
+				t.Errorf("%q is not a zone Go can load", got)
+			}
+		}
+	}
+}

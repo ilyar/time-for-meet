@@ -48,7 +48,12 @@ uk:{title_fail:"Не вдалося відкрити",no_init:"Відкрийт�
  tz_saved:"Ваш пояс збережено: %z. Поверніться в чат і натисніть «Оновити»",tz_title:"Пояс визначено",unauth:"Відкрийте календар із Telegram заново"}};
 const code=((tg&&tg.initDataUnsafe&&tg.initDataUnsafe.user&&tg.initDataUnsafe.user.language_code)||navigator.language||"en").toLowerCase().split("-")[0];
 const lang=I[code]?code:"en",T=I[lang];
-const dtz=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";
+// the IANA zone of the device, when it is empty or unknown the offset from UTC is the fallback (getTimezoneOffset has the opposite sign)
+let dtz="",off=0;
+try{dtz=Intl.DateTimeFormat().resolvedOptions().timeZone||"";if(dtz)new Intl.DateTimeFormat("en",{timeZone:dtz})}catch(e){dtz=""}
+const offMin=-new Date().getTimezoneOffset(),detected=dtz;
+if(!dtz){dtz="UTC";off=offMin*60000} // the slots are shifted by the offset and shown as UTC
+const shift=ms=>new Date(ms+off);
 let P=null,marks={},tool="yes",dirty=false;
 const $=id=>document.getElementById(id);
 async function api(p,b){const r=await fetch((window.MEET_API||"")+"/app/api/"+p,{method:"POST",headers:{Authorization:"tma "+initData,"Content-Type":"application/json"},body:JSON.stringify(b||{})});const j=await r.json();if(!r.ok)throw new Error(r.status==401?T.unauth:(j.message||"Error"));return j}
@@ -58,10 +63,10 @@ const ftime=new Intl.DateTimeFormat(lang,{hour:"2-digit",minute:"2-digit",hourCy
 const fkey=new Intl.DateTimeFormat("en-CA",{year:"numeric",month:"2-digit",day:"2-digit",timeZone:dtz});
 function render(){
  const days=[],times=new Set(),cell={};
- for(const s of P.slots){const d=new Date(s*60000),dk=fkey.format(d),tk=ftime.format(d);
+ for(const s of P.slots){const d=shift(s*60000),dk=fkey.format(d),tk=ftime.format(d);
   if(!days.includes(dk))days.push(dk);times.add(tk);cell[dk+" "+tk]=s}
  const ts=[...times].sort();
- let h="<tr><th></th>"+days.map(dk=>{const s=P.slots.find(x=>fkey.format(new Date(x*60000))==dk);return"<th>"+fday.format(new Date(s*60000))+"</th>"}).join("")+"</tr>";
+ let h="<tr><th></th>"+days.map(dk=>{const s=P.slots.find(x=>fkey.format(shift(x*60000))==dk);return"<th>"+fday.format(shift(s*60000))+"</th>"}).join("")+"</tr>";
  for(const t of ts){h+="<tr><td class=t>"+t+"</td>"+days.map(dk=>{const s=cell[dk+" "+t];return s===undefined?"<td class='c na'></td>":"<td class='c "+(marks[s]||"")+"' data-s='"+s+"'>"+(marks[s]=="yes"?"✓":marks[s]=="maybe"?"?":"")+"</td>"}).join("")+"</tr>"}
  $("grid").innerHTML=h;
 }
@@ -74,7 +79,7 @@ g.addEventListener("pointermove",e=>{if(!down)return;paint(document.elementFromP
 addEventListener("pointerup",()=>down=false);addEventListener("pointercancel",()=>down=false);
 document.querySelectorAll(".tool").forEach(b=>b.onclick=()=>{tool=b.dataset.m;document.querySelectorAll(".tool").forEach(x=>x.classList.toggle("on",x==b))});
 $("save").onclick=async()=>{$("save").disabled=true;say(T.saving);
- try{const r=await api("save",{marks,tz:dtz});dirty=false;say(T.saved.replace("%n",r.responded)+(r.count?"":T.saved_cant));
+ try{const r=await api("save",{marks,tz:detected,offset_min:offMin});dirty=false;say(T.saved.replace("%n",r.responded)+(r.count?"":T.saved_cant));
   if(tg&&tg.HapticFeedback)tg.HapticFeedback.notificationOccurred("success");setTimeout(()=>tg&&tg.close(),900)}
  catch(e){say(e.message,true);$("save").disabled=false}};
 $("t-yes").textContent=T.yes;$("t-maybe").textContent=T.maybe;$("t-none").textContent=T.none;$("save").textContent=T.save;
@@ -82,10 +87,10 @@ $("t-yes").textContent=T.yes;$("t-maybe").textContent=T.maybe;$("t-none").textCo
  if(!initData)throw new Error(T.no_init);
  const sp=(tg.initDataUnsafe&&tg.initDataUnsafe.start_param)||"";
  if(sp==="tz"){ // only the time zone of the device is wanted, nobody is asked for it
-  await api("tz",{tz:dtz});$("title").textContent=T.tz_title;$("save").parentElement.hidden=true;say(T.tz_saved.replace("%z",dtz));setTimeout(()=>tg.close(),2500);return}
+  await api("tz",{tz:detected,offset_min:offMin});$("title").textContent=T.tz_title;$("save").parentElement.hidden=true;say(T.tz_saved.replace("%z",detected||("UTC"+(offMin>=0?"+":"-")+Math.floor(Math.abs(offMin)/60))));setTimeout(()=>tg.close(),2500);return}
  P=await api("poll");marks=P.marks||{};
  $("title").textContent=P.title;
- $("sub").textContent=T.dur+(P.dmin>=60?(P.dmin/60)+T.h:P.dmin+T.min)+T.zone+dtz+(P.org_tz!=dtz?T.org+P.org_tz+T.orgend:"");
+ $("sub").textContent=T.dur+(P.dmin>=60?(P.dmin/60)+T.h:P.dmin+T.min)+T.zone+(detected||"UTC"+(offMin>=0?"+":"")+offMin/60)+(P.org_tz!=detected?T.org+P.org_tz+T.orgend:"");
  if(P.state!=="open"){say(T.closed);return}
  $("tools").hidden=false;render();say(T.hint);
 }catch(e){$("title").textContent=T.title_fail;say(e.message,true)}})();

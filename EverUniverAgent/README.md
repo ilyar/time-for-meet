@@ -70,6 +70,10 @@ To add a language, add it to `i18n.Langs` and put a file with all keys into ever
 
 Nobody is asked for a time zone, the Mini App reads it from the device with `Intl` and stores it for the user
 
+When `Intl` gives no zone or an unknown one, the page sends the offset from UTC in minutes (`getTimezoneOffset` with the sign reversed) and the bot stores a zone with that offset, `Etc/GMT` zones for whole hours and a fixed zone such as `Asia/Kolkata` for half hours
+
+All times of a poll are minutes since the UTC epoch, the zone only changes how they are shown
+
 - a participant who has not opened the Mini App yet sees the time zone of the organizer, labeled in the private screen
 - an organizer without a stored zone gets `DEFAULT_TZ` in the wizard with a hint and the button to detect the zone, the button opens the Mini App with the start parameter `tz`, which stores the zone and closes, then the organizer taps Refresh
 
