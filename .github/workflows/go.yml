@@ -8,11 +8,17 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        module: [time_for_meet_bot, EverUniverAgent]
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ matrix.module }}/go.mod
       - run: go vet ./...
       - run: go test -race ./...
   fixtures:
@@ -23,9 +29,9 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun script/gen-fixtures.ts
-      - run: git diff --exit-code testdata/fixtures
+      - run: git diff --exit-code time_for_meet_bot/testdata/fixtures
   openapi:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: npx --yes @redocly/cli lint api/openapi.yaml --format=stylish --skip-rule=operation-4xx-response --skip-rule=info-license
+      - run: npx --yes @redocly/cli lint time_for_meet_bot/api/openapi.yaml --format=stylish --skip-rule=operation-4xx-response --skip-rule=info-license

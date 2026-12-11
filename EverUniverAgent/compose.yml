@@ -1,0 +1,26 @@
+# Run: docker compose up -d
+# The bot reaches Telegram over outbound HTTPS only
+# The profile https adds a reverse proxy with automatic TLS for the Mini App API: docker compose --profile https up -d
+services:
+  agent:
+    image: ghcr.io/everuniver/agent:${IMAGE_TAG:-main}
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?set the token of the bot}
+      SERVICE_BOT_USERNAME: ${SERVICE_BOT_USERNAME:-time_for_meet_bot}
+      SERVICE_BOT_ID: ${SERVICE_BOT_ID:?set the Telegram id of the time_for_meet_bot bot}
+      APP_LINK: ${APP_LINK:-}
+      APP_ORIGIN: ${APP_ORIGIN:-}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+  https:
+    profiles: [https]
+    image: caddy:2-alpine
+    command: caddy reverse-proxy --from ${API_DOMAIN:-localhost} --to agent:8081
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+    restart: unless-stopped
+volumes:
+  data:
+  caddy:

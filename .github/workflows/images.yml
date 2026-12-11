@@ -16,8 +16,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: tfm, file: deploy/tfm.Dockerfile }
-          - { name: agent, file: deploy/agent.Dockerfile }
+          - { name: time_for_meet_bot, file: time_for_meet_bot/Dockerfile, context: time_for_meet_bot }
+          - { name: agent, file: EverUniverAgent/Dockerfile, context: . }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v3
@@ -36,7 +36,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

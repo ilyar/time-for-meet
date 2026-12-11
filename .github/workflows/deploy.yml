@@ -16,13 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/qa
-      - name: Mini App calendar (static page; its API lives on the VPS)
+      - name: Mini App page for the meet feature, its API runs in the bot
         env:
-          TFM_API_URL: ${{ vars.TFM_API_URL }}
+          API_URL: ${{ vars.MEET_API_URL }}
         run: |
-          mkdir -p dist/app
-          cp internal/agent/web/index.html dist/app/index.html
-          printf 'window.TFM_API=%s;\n' "$(printf '%s' "$TFM_API_URL" | jq -Rs .)" > dist/app/config.js
+          mkdir -p dist/meet
+          cp EverUniverAgent/internal/features/meet/web/index.html dist/meet/index.html
+          printf 'window.MEET_API=%s;\n' "$(printf '%s' "$API_URL" | jq -Rs .)" > dist/meet/config.js
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist

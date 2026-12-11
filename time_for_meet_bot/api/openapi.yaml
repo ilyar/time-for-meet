@@ -1,0 +1,346 @@
+openapi: 3.0.3
+info:
+  title: time_for_meet_bot API
+  version: 1.0.0
+  description: |
+    HTTP and JSON API of the service, a client bot calls it over HTTP or over the bot-to-bot link. Time is in minutes since the UTC epoch
+    (int64, start is a multiple of 15), durations in minutes, deadline in Unix seconds.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+paths:
+  /healthz:
+    get:
+      operationId: healthz
+      summary: liveness probe
+      security: []
+      responses:
+        '200': { description: alive }
+  /v1/polls:
+    post:
+      operationId: createPoll
+      summary: Create a poll in state draft (draft without publish is purged after 1 hour)
+      parameters:
+        - $ref: '#/components/parameters/ActingUser'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePoll' }
+      responses:
+        '201': { description: created, content: { application/json: { schema: { $ref: '#/components/schemas/Poll' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    get:
+      operationId: listPolls
+      summary: List polls (lets a client recover its timers after a restart)
+      parameters:
+        - $ref: '#/components/parameters/ActingUser'
+        - { name: state, in: query, schema: { $ref: '#/components/schemas/State' } }
+        - { name: organizer_id, in: query, schema: { type: integer, format: int64 } }
+      responses:
+        '200':
+          description: polls
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Poll' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /v1/polls/{id}:
+    parameters:
+      - $ref: '#/components/parameters/PollId'
+      - $ref: '#/components/parameters/ActingUser'
+    get:
+      operationId: getPoll
+      summary: Get a poll with the caller's role and own response
+      responses:
+        '200': { description: poll with caller role and own response, content: { application/json: { schema: { $ref: '#/components/schemas/PollView' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/polls/{id}/publish:
+    post:
+      operationId: publishPoll
+      summary: draft to open, records the Telegram message reference; repeating with the same ref is safe
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ref]
+              properties:
+                ref: { type: string, maxLength: 128 }
+      responses:
+        '200': { description: published, content: { application/json: { schema: { $ref: '#/components/schemas/Poll' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/polls/{id}/responses/me:
+    parameters:
+      - $ref: '#/components/parameters/PollId'
+      - $ref: '#/components/parameters/ActingUser'
+    patch:
+      operationId: patchMyResponse
+      summary: Apply mark changes. An empty set creates the response row ("can't attend")
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PatchResponse' }
+      responses:
+        '200': { description: applied, content: { application/json: { schema: { $ref: '#/components/schemas/PatchResult' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Closed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: deleteMyResponse
+      summary: Delete the caller's response
+      responses:
+        '204': { description: deleted }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '410': { $ref: '#/components/responses/Closed' }
+  /v1/polls/{id}/summary:
+    get:
+      operationId: getSummary
+      summary: Counters and names allowed by reveal
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+      responses:
+        '200': { description: counters and names allowed by reveal, content: { application/json: { schema: { $ref: '#/components/schemas/Summary' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/polls/{id}/candidates:
+    get:
+      operationId: getCandidates
+      summary: Ranked candidates
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 } }
+      responses:
+        '200':
+          description: ranked candidates; names only where reveal and role allow
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rev, candidates]
+                properties:
+                  rev: { type: integer, format: int64 }
+                  candidates: { type: array, items: { $ref: '#/components/schemas/Candidate' } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /v1/polls/{id}/finalize:
+    post:
+      operationId: finalizePoll
+      summary: Organizer only. Any 15-minute-aligned segment inside the union of offered slots is allowed
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [start, dur, expect_rev]
+              properties:
+                start: { type: integer, format: int64 }
+                dur: { type: integer, minimum: 15, maximum: 480 }
+                expect_rev: { type: integer, format: int64 }
+      responses:
+        '200': { description: finalized, content: { application/json: { schema: { $ref: '#/components/schemas/FinalizeResult' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '410': { $ref: '#/components/responses/Closed' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /v1/polls/{id}/cancel:
+    post:
+      operationId: cancelPoll
+      summary: Organizer cancels the poll
+      parameters:
+        - $ref: '#/components/parameters/PollId'
+        - $ref: '#/components/parameters/ActingUser'
+      responses:
+        '200': { description: cancelled, content: { application/json: { schema: { $ref: '#/components/schemas/Poll' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /v1/users/me:
+    delete:
+      operationId: deleteMe
+      summary: Delete the user's responses and the polls they organize
+      parameters:
+        - $ref: '#/components/parameters/ActingUser'
+      responses:
+        '204': { description: deleted }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+  parameters:
+    ActingUser:
+      name: X-Acting-User
+      in: header
+      required: true
+      description: Telegram user id on whose behalf the client acts
+      schema: { type: integer, format: int64 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Scope is client secret plus key, TTL 24 hours; the same key with another body gives 422
+      schema: { type: string, minLength: 8, maxLength: 64 }
+    PollId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z2-7]{12}$' }
+  schemas:
+    State: { type: string, enum: [draft, open, finalized, cancelled] }
+    Reveal: { type: string, enum: [organizer, after_vote, open], default: organizer }
+    Mark: { type: string, enum: [yes, maybe] }
+    CreatePoll:
+      type: object
+      required: [title, tz, dmin, dmax, slots, organizer_name]
+      properties:
+        title: { type: string, maxLength: 120 }
+        agenda: { type: string, maxLength: 600 }
+        tz: { type: string, description: IANA zone of the poll }
+        dmin: { type: integer, minimum: 1, description: in 15-minute steps }
+        dmax: { type: integer, minimum: 1, maximum: 32, description: 'in 15-minute steps, at most 8 hours' }
+        slot_step: { type: integer, enum: [30, 60], default: 60 }
+        align: { type: integer, enum: [15, 30, 60], default: 30 }
+        slots:
+          type: array
+          maxItems: 168
+          minItems: 1
+          items: { type: integer, format: int64 }
+          description: slot starts, each a multiple of 15, all of length slot_step
+        deadline: { type: integer, format: int64, description: 'Unix seconds, 0 means none' }
+        reveal: { $ref: '#/components/schemas/Reveal' }
+        organizer_name: { type: string, maxLength: 64 }
+    Poll:
+      type: object
+      required: [id, state, rev, title, tz, dmin, dmax, slot_step, align, slots, reveal, organizer_id]
+      properties:
+        id: { type: string }
+        state: { $ref: '#/components/schemas/State' }
+        rev: { type: integer, format: int64 }
+        organizer_id: { type: integer, format: int64 }
+        organizer_name: { type: string }
+        ref: { type: string }
+        title: { type: string }
+        agenda: { type: string }
+        tz: { type: string }
+        dmin: { type: integer }
+        dmax: { type: integer }
+        slot_step: { type: integer }
+        align: { type: integer }
+        slots: { type: array, items: { type: integer, format: int64 } }
+        deadline: { type: integer, format: int64 }
+        reveal: { $ref: '#/components/schemas/Reveal' }
+        final: { $ref: '#/components/schemas/Final' }
+    Final:
+      type: object
+      required: [start, dur]
+      properties:
+        start: { type: integer, format: int64 }
+        dur: { type: integer }
+    PollView:
+      allOf:
+        - $ref: '#/components/schemas/Poll'
+        - type: object
+          required: [role, responded_n]
+          properties:
+            role: { type: string, enum: [organizer, participant] }
+            responded_n: { type: integer }
+            my_response: { $ref: '#/components/schemas/MyResponse' }
+    MyResponse:
+      type: object
+      properties:
+        name: { type: string }
+        marks:
+          type: array
+          items:
+            type: object
+            required: [start, mark]
+            properties:
+              start: { type: integer, format: int64 }
+              mark: { $ref: '#/components/schemas/Mark' }
+    PatchResponse:
+      type: object
+      required: [name, set]
+      properties:
+        name: { type: string, maxLength: 64 }
+        set:
+          type: array
+          maxItems: 168
+          items:
+            type: object
+            required: [start, mark]
+            properties:
+              start: { type: integer, format: int64, description: must equal an offered slot start }
+              mark:
+                type: string
+                nullable: true
+                enum: [yes, maybe, null]
+    PatchResult:
+      type: object
+      required: [responded_n, rev]
+      properties:
+        responded_n: { type: integer }
+        rev: { type: integer, format: int64 }
+    Summary:
+      type: object
+      required: [responded_n, rev]
+      properties:
+        responded_n: { type: integer }
+        rev: { type: integer, format: int64 }
+        names: { type: array, items: { type: string }, description: present when reveal and role allow }
+    Candidate:
+      type: object
+      required: [start, dur, yes_n, maybe_n]
+      properties:
+        start: { type: integer, format: int64 }
+        dur: { type: integer }
+        yes_n: { type: integer }
+        maybe_n: { type: integer }
+        yes: { type: array, items: { type: string } }
+        maybe: { type: array, items: { type: string } }
+        cant: { type: array, items: { type: string } }
+    FinalizeResult:
+      type: object
+      required: [poll, in_candidates]
+      properties:
+        poll: { $ref: '#/components/schemas/Poll' }
+        in_candidates: { type: boolean }
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum: [bad_request, unauthorized, forbidden, not_organizer, not_found, rev_conflict, state_conflict, poll_closed, slot_not_offered, bad_step, limit_exceeded, bad_duration, bad_tz, rate_limited]
+        message: { type: string }
+        details:
+          type: object
+          additionalProperties: true
+          description: for poll_closed, details.reason is finalized, cancelled or deadline_passed
+  responses:
+    BadRequest: { description: bad_request, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: bad_request, message: malformed JSON } } } }
+    Unauthorized: { description: unauthorized, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: unauthorized, message: bad token } } } }
+    Forbidden: { description: 'forbidden or not_organizer', content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: not_organizer, message: only the organizer can do this } } } }
+    NotFound: { description: not_found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: not_found, message: poll not found } } } }
+    Conflict: { description: rev_conflict or state_conflict, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: rev_conflict, message: poll changed, details: { rev: 12 } } } } }
+    Closed: { description: poll_closed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: poll_closed, message: poll is closed, details: { reason: deadline_passed } } } } }
+    Unprocessable: { description: 'slot_not_offered, bad_step, limit_exceeded, bad_duration, bad_tz or idempotency key reuse', content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: slot_not_offered, message: start is not an offered slot } } } }
+    RateLimited: { description: rate_limited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' }, example: { code: rate_limited, message: slow down } } } }

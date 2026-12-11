@@ -1,0 +1,36 @@
+name: Mini App page
+# Publishes the static Mini App page, its API runs in the bot (see README)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          API_URL: ${{ vars.MEET_API_URL }}
+        run: |
+          mkdir -p site/meet
+          cp internal/features/meet/web/index.html site/meet/index.html
+          printf 'window.MEET_API=%s;\n' "$(printf '%s' "$API_URL" | jq -Rs .)" > site/meet/config.js
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

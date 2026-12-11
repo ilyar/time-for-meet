@@ -1,30 +1,29 @@
-# VPS deployment. Copy this file and .env.example (as .env) to the server, then: docker compose up -d
-# tfm and agent are two Telegram bots and talk to each other through Telegram (bot-to-bot), so the
-# containers need no shared network and no open ports: only outbound HTTPS to api.telegram.org.
+# Interim stack for this repository while the two folders are not yet in their own repositories
+# Run on a VPS: docker compose up -d
+# The bots talk to each other through Telegram, so the containers need no shared network and no open ports
+# Delete this folder after the split: each project has its own compose.yml
 services:
-  tfm:
-    image: ghcr.io/ilyar/time-for-meet/tfm:${IMAGE_TAG:-main}
+  time_for_meet_bot:
+    image: ghcr.io/ilyar/time-for-meet/time_for_meet_bot:${IMAGE_TAG:-main}
     environment:
-      TFM_BOT_TOKEN: ${TFM_BOT_TOKEN:?set the time_for_meet_bot token}
-      TFM_PEER_ID: ${AGENT_BOT_ID:?set the Telegram id of EverUniverAgent}
+      BOT_TOKEN: ${SERVICE_BOT_TOKEN:?set the token of time_for_meet_bot}
+      CLIENT_BOT_ID: ${AGENT_BOT_ID:?set the Telegram id of the agent bot}
     volumes:
-      - tfm-data:/data
+      - service-data:/data
     restart: unless-stopped
   agent:
     image: ghcr.io/ilyar/time-for-meet/agent:${IMAGE_TAG:-main}
     environment:
-      AGENT_BOT_TOKEN: ${AGENT_BOT_TOKEN:?set the EverUniverAgent bot token}
-      TFM_BOT_USERNAME: ${TFM_BOT_USERNAME:-time_for_meet_bot}
-      TFM_BOT_ID: ${TFM_BOT_ID:?set the Telegram id of time_for_meet_bot}
-      # Mini App «Открыть календарь»; leave empty to hide the button
-      AGENT_APP_LINK: ${AGENT_APP_LINK:-}
-      AGENT_APP_ORIGIN: ${AGENT_APP_ORIGIN:-https://ilyar.github.io}
+      BOT_TOKEN: ${AGENT_BOT_TOKEN:?set the token of the agent bot}
+      SERVICE_BOT_USERNAME: ${SERVICE_BOT_USERNAME:-time_for_meet_bot}
+      SERVICE_BOT_ID: ${SERVICE_BOT_ID:?set the Telegram id of time_for_meet_bot}
+      APP_LINK: ${APP_LINK:-}
+      APP_ORIGIN: ${APP_ORIGIN:-https://ilyar.github.io}
     volumes:
       - agent-data:/data
     restart: unless-stopped
-  # HTTPS for the Mini App API only (the page itself is on GitHub Pages). Needs API_DOMAIN with an A record to this VPS
-  # and ports 80/443 open: docker compose --profile https up -d
   https:
+    # reverse proxy with automatic TLS for the Mini App API, needs API_DOMAIN and open ports 80 and 443
     profiles: [https]
     image: caddy:2-alpine
     command: caddy reverse-proxy --from ${API_DOMAIN:-localhost} --to agent:8081
@@ -33,6 +32,6 @@ services:
       - caddy-data:/data
     restart: unless-stopped
 volumes:
-  caddy-data:
-  tfm-data:
+  service-data:
   agent-data:
+  caddy-data:

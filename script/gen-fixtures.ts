@@ -1,4 +1,4 @@
-// Generates testdata/fixtures/candidates.json from the v1 TypeScript engine (the reference implementation).
+// Generates time_for_meet_bot/testdata/fixtures/candidates.json from the v1 TypeScript engine (the reference implementation).
 // Run: bun script/gen-fixtures.ts
 import { writeFileSync } from 'node:fs';
 
@@ -112,5 +112,5 @@ const out = cases.map((c) => {
         })),
     };
 });
-writeFileSync('testdata/fixtures/candidates.json', JSON.stringify(out, null, 1) + '\n');
+writeFileSync('time_for_meet_bot/testdata/fixtures/candidates.json', JSON.stringify(out, null, 1) + '\n');
 console.log(`${out.length} cases, ${out.filter((c) => c.expect.length).length} non-empty`);

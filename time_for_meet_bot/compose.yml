@@ -1,0 +1,13 @@
+# Run: docker compose up -d
+# The bot reaches Telegram over outbound HTTPS only, so no ports are published
+services:
+  time_for_meet_bot:
+    image: ghcr.io/ever-guild/time_for_meet_bot:${IMAGE_TAG:-main}
+    environment:
+      BOT_TOKEN: ${BOT_TOKEN:?set the token of the bot}
+      CLIENT_BOT_ID: ${CLIENT_BOT_ID:?set the Telegram id of the client bot}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:
